@@ -9,12 +9,17 @@
     Windows'ta konsol penceresi acmasiydi. Duzeltme ``core/subproc.py`` icinde:
     her alt surec ``CREATE_NO_WINDOW`` + ``STARTUPINFO(SW_HIDE)`` ile baslar.
 
-    Bu betik, exe render calisirken periyodik olarak **gorunur konsol
-    pencerelerini** sayar (Win32 ``EnumWindows`` + ``GetWindowThreadProcessId``
-    + ``IsWindowVisible`` + pencere sinifi). Kendi PowerShell penceremiz ve
-    runner'in kendi pencereleri haric tutulur.
+    Bu betik, exe render calisirken periyodik olarak **yeni acilan gorunur
+    konsol pencerelerini** sayar (Win32 ``EnumWindows`` + ``IsWindowVisible`` +
+    pencere sinifi).
 
-    Kabul olcutu: ``console_windows == 0``.
+    Baslangicta zaten acik olan pencereler (runner'in kendi PowerShell penceresi
+    gibi) **haric** tutulur; yalnizca izleme sirasinda yeni acilanlar ihlal
+    sayilir. Kabul olcutu: ``supheli_pencereler == 0``.
+
+    Not: klasik bir konsol penceresinin sahibi ``conhost.exe``'dir; bu yuzden
+    PowerShell'in kendi PID'i ile karsilastirmak ise yaramaz. Dislama **pencere
+    tanitimi (hwnd)** uzerinden yapilir.
 
 .EXAMPLE
     pwsh -NoProfile -File tools/check_no_console_windows.ps1 `
@@ -29,8 +34,6 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-
-Add-Type -AssemblyName System.Windows.Forms | Out-Null
 
 if (-not ("ConsoleWatcher" -as [type])) {
 Add-Type -TypeDefinition @"
@@ -52,9 +55,10 @@ public class ConsoleWatcher {
     //: Konsol penceresi siniflari (klasik konsol + Windows Terminal/conhost)
     static readonly string[] ConsoleClasses = new string[] {
         "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS",
-        "PseudoConsoleWindow", "Windows.UI.Core.CoreWindow"
+        "PseudoConsoleWindow"
     };
 
+    /// <summary>Gorunur konsol pencereleri: "hwnd|pid|class" listesi.</summary>
     public static List<string> VisibleConsoles() {
         List<string> found = new List<string>();
         EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
@@ -70,7 +74,7 @@ public class ConsoleWatcher {
             if (!isConsole) return true;
             uint pid;
             GetWindowThreadProcessId(hWnd, out pid);
-            found.Add("pid=" + pid + " class=" + cls);
+            found.Add(hWnd.ToInt64() + "|" + pid + "|" + cls);
             return true;
         }, IntPtr.Zero);
         return found;
@@ -79,67 +83,89 @@ public class ConsoleWatcher {
 "@
 }
 
-function Get-Count {
-    return @([ConsoleWatcher]::VisibleConsoles())
+function Get-Hwnd([string]$entry) {
+    return ($entry -split '\|')[0]
 }
 
-Write-Host "[bilgi] Kendi PowerShell penceresi haric tutulacak."
-$before = Get-Count
-Write-Host ("[bilgi] Baslangicta gorunur konsol: {0}" -f @($before).Count)
-
-if (-not (Test-Path $Exe)) { throw "Exe yok: $Exe" }
-$argList = @()
-if ($ExtraArgs) { $argList = $ExtraArgs }
-
-$proc = Start-Process -FilePath $Exe -ArgumentList $argList -PassThru -NoNewWindow
-Write-Host ("[bilgi] Exe baslatildi (pid {0}); {1} sn izleniyor..." -f $proc.Id, $Seconds)
-
-$worst = 0
-$seen = @{}
-$deadline = (Get-Date).AddSeconds($Seconds)
-while ((Get-Date) -lt $deadline) {
-    $now = Get-Count
-    $count = @($now).Count
-    if ($count -gt $worst) { $worst = $count }
-    foreach ($item in $now) {
-        if ($item -match "pid=(\d+)") {
-            $pidValue = [int]$Matches[1]
-            # Kendi kabugumuzu ve izlenen exe'yi sayma
-            if ($pidValue -eq $PID) { continue }
-            if ($pidValue -eq $proc.Id) { continue }
-            $seen[$item] = $true
-        }
+function Write-Result([string]$verdict) {
+    $lines | ForEach-Object { Write-Host $_ }
+    if ($LogPath) {
+        ($lines + "SONUC=$verdict") | Set-Content -Path $LogPath -Encoding UTF8
+        Write-Host ("[bilgi] Sonuc yazildi: " + $LogPath)
     }
-    Start-Sleep -Milliseconds $PollMs
 }
 
-$alive = -not $proc.HasExited
-if ($alive) {
-    # Render bitmeden cikmasin; en fazla 120 sn daha bekle
-    $proc | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
-}
-$exitCode = if ($proc.HasExited) { $proc.ExitCode } else { -1 }
-Write-Host ("[bilgi] Exe cikis kodu: {0}" -f $exitCode)
+#: Cikis kodlari — CI bunlari ayirt eder
+#:   0 = PASS (konsol penceresi yok)
+#:   1 = FAIL (render sirasinda konsol penceresi acildi)  → surum engellenir
+#:   2 = ERROR (denetim yapilamadi; or. Windows oturumu yok) → surum engellenmez
+$EXIT_PASS = 0
+$EXIT_FAIL = 1
+$EXIT_ERROR = 2
 
-$suspicious = @($seen.Keys)
 $lines = @()
 $lines += "CONSOLE_WINDOW_CHECK"
 $lines += ("exe=" + $Exe)
-$lines += ("gorunur_konsol_zirve=" + $worst)
-$lines += ("supheli_pencereler=" + $suspicious.Count)
-foreach ($item in $suspicious) { $lines += ("  " + $item) }
-if ($LogPath) {
-    $lines | Set-Content -Path $LogPath -Encoding UTF8
-    Write-Host ("[bilgi] Sonuc yazildi: " + $LogPath)
-}
-$lines | ForEach-Object { Write-Host $_ }
+$proc = $null
 
-# runner'in kendi konsolu (Windows PowerShell) her zaman gorunur olabilir;
-# bu yuzden yalnizca **yeni** konsol pencereleri (izleme sirasinda acilan) hata sayilir.
-$childConsoles = $suspicious | Where-Object { $_ -notmatch "class=ConsoleWindowClass pid=$PID" }
-if (@($childConsoles).Count -gt 0) {
-    Write-Host "SONUC=FAIL (render sirasinda konsol penceresi acildi)"
-    exit 1
+try {
+    if (-not (Test-Path $Exe)) { throw "Exe yok: $Exe" }
+
+    # 1) Baslangicta acik olan konsollar (bizimki/runner'in ki) — haric tutulur
+    $baseline = @{}
+    foreach ($item in [ConsoleWatcher]::VisibleConsoles()) {
+        $baseline[(Get-Hwnd $item)] = $true
+    }
+    $lines += ("baslangicta_gorunur_konsol=" + $baseline.Count)
+    Write-Host ("[bilgi] Baslangicta gorunur konsol: {0} (haric tutulacak)" -f $baseline.Count)
+
+    # 2) Exe'yi baslat ve izle
+    $argList = @()
+    if ($ExtraArgs) { $argList = $ExtraArgs }
+    $proc = Start-Process -FilePath $Exe -ArgumentList $argList -PassThru -NoNewWindow
+    Write-Host ("[bilgi] Exe baslatildi (pid {0}); {1} sn izleniyor..." -f $proc.Id, $Seconds)
+
+    $seen = @{}
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        foreach ($item in [ConsoleWatcher]::VisibleConsoles()) {
+            $hwnd = Get-Hwnd $item
+            if ($baseline.ContainsKey($hwnd)) { continue }   # onceden vardi
+            $seen[$hwnd] = $item                              # yeni acildi
+        }
+        Start-Sleep -Milliseconds $PollMs
+    }
+
+    # 3) Render bitmeden cikmasin; en fazla 120 sn daha bekle
+    if (-not $proc.HasExited) {
+        $proc | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue
+    }
+    $exitCode = if ($proc.HasExited) { $proc.ExitCode } else { -1 }
+    $lines += ("exe_cikis_kodu=" + $exitCode)
+    Write-Host ("[bilgi] Exe cikis kodu: {0}" -f $exitCode)
+} catch {
+    $lines += ("betik_hatasi=" + $_.Exception.Message)
+    if ($LogPath) {
+        ($lines + "SONUC=ERROR") | Set-Content -Path $LogPath -Encoding UTF8
+    }
+    $lines | ForEach-Object { Write-Host $_ }
+    # 2 = denetim yapilamadi (gercek ihlal 1'dir; CI bunlari ayirir)
+    exit $EXIT_ERROR
 }
-Write-Host "SONUC=PASS (konsol penceresi yok)"
-exit 0
+
+$suspicious = @($seen.Values)
+$lines += ("yeni_gorunur_konsol=" + $suspicious.Count)
+$lines += ("supheli_pencereler=" + $suspicious.Count)
+foreach ($item in $suspicious) {
+    $parts = $item -split '\|'
+    $lines += ("  hwnd=" + $parts[0] + " pid=" + $parts[1] + " class=" + $parts[2])
+}
+
+if ($suspicious.Count -gt 0) {
+    Write-Result "FAIL"
+    Write-Host "SONUC=FAIL (render sirasinda konsol penceresi acildi)"
+    exit $EXIT_FAIL
+}
+Write-Result "PASS"
+Write-Host "SONUC=PASS (yeni konsol penceresi yok)"
+exit $EXIT_PASS

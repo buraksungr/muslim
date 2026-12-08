@@ -286,3 +286,43 @@ def test_subproc_flags_are_windows_safe():
         assert startup.wShowWindow == subproc.SW_HIDE
     else:
         assert "startupinfo" in kwargs
+
+
+# --------------------------------------------------------------------------- #
+# PowerShell: konsol penceresi denetim betiği (statik denetim)
+# --------------------------------------------------------------------------- #
+def test_console_check_script_is_conservative():
+    """Betik, gerçek ihlali *yeni* pencerelerle sınırlamalı ve hatayı ayırmalı.
+
+    v1.2.1 regresyonu: ilk sürüm PowerShell'in kendi PID'ini hariç tutmaya
+    çalışıyordu; klasik bir konsol penceresinin sahibi ``conhost.exe`` olduğu
+    için bu hiçbir zaman eşleşmez. Ayrıca başlangıçta açık pencereler (runner'in
+    kendi konsolu) çıkarılmıyordu → yanlış pozitif. Betik hata durumunda günlük
+    yazmadan ölünce CI'da mesajsız bir hata kalıyordu.
+    """
+    text = (ROOT / "tools" / "check_no_console_windows.ps1").read_text(encoding="utf-8")
+
+    # Yalnızca izleme sırasında yeni açılan pencereler sayılmalı (hwnd bazlı)
+    assert "baseline" in text, "başlangıç pencereleri hariç tutulmalı"
+    assert "Get-Hwnd" in text and "ContainsKey" in text
+    # PID karşılaştırması konsol pencerelerinde işe yaramaz
+    assert "$pidValue -eq $PID" not in text and "$pidValue -eq $proc.Id" not in text
+    # Klasik konsol sahibi conhost'tur; Windows.UI.Core.CoreWindow konsol değil
+    assert "Windows.UI.Core.CoreWindow" not in text
+    # Çıkış kodları: PASS / gerçek ihlal / denetim yapılamadı
+    for name in ("$EXIT_PASS", "$EXIT_FAIL", "$EXIT_ERROR"):
+        assert name in text, f"{name} tanımlı olmalı"
+    # Hata yolunda da günlük yazılmalı
+    assert 'SONUC=ERROR' in text
+    # System.Windows.Forms bu denetim için gerekli değil (ek bağımlılık)
+    assert "System.Windows.Forms" not in text
+
+
+def test_console_check_exit_codes_wired_in_workflow():
+    """CI, "denetim yapılamadı" (2) ile "gerçek ihlal" (1) durumunu ayırmalı."""
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "$consoleCode -eq 2" in workflow
+    assert "::warning title=Konsol penceresi denetimi yapilamadi" in workflow
+    assert "::error title=Konsol penceresi" in workflow
+    # Boş günlük artık mesajsız kalmamalı
+    assert "console_check.log yazilmadi" in workflow
