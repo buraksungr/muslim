@@ -1,0 +1,154 @@
+name: Release (Windows)
+
+# Tetikleyiciler:
+#   * v* biçimindeki tag push'ları  → test + derle + GitHub Release (zip yüklenir)
+#   * workflow_dispatch (elle)      → test + derle + zip'i artifact olarak yükler
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}   # elle: test + derle + zip artifact (tag yoksa Release oluşmaz)
+
+permissions:
+  contents: write   # Release oluşturmak / asset yüklemek için
+
+env:
+  PYTHON_VERSION: "3.11"
+  APP_NAME: ShortsStudio
+  ZIP_NAME: ShortsStudio-windows-x64.zip
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Windows derleme + smoke test
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Depoyu al (checkout)
+        uses: actions/checkout@v4
+
+      - name: Python ${{ env.PYTHON_VERSION }} kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Bağımlılıkları kur
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest pyinstaller
+          python -m pip list --format=columns | Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pyinstaller|pytest"
+
+      - name: FFmpeg ikilisini indir (imageio-ffmpeg)
+        shell: pwsh
+        run: |
+          $exe = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          Write-Host "FFmpeg: $exe"
+          if (-not (Test-Path $exe)) { throw "imageio-ffmpeg ikilisi indirilemedi" }
+          & $exe -version | Select-Object -First 1
+
+      - name: Testler (yavaş testler hariç)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest -m "not slow" -q
+
+      - name: Paketle (build_windows.bat / shorts_studio.spec)
+        shell: cmd
+        run: build_windows.bat /ci
+
+      - name: Paket içeriğini doğrula (exe + FFmpeg + fontlar)
+        shell: pwsh
+        run: |
+          $dist = "dist\$env:APP_NAME"
+          if (-not (Test-Path "$dist\$env:APP_NAME.exe")) { throw "ShortsStudio.exe bulunamadı" }
+          $ffmpeg = Get-ChildItem -Path $dist -Recurse -Filter "ffmpeg*.exe" -ErrorAction SilentlyContinue
+          if (-not $ffmpeg) { throw "FFmpeg ikilisi pakette yok" }
+          $fonts = @("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf")
+          foreach ($f in $fonts) {
+            if (-not (Test-Path "$dist\assets\fonts\$f")) { throw "Font eksik: $f" }
+          }
+          $plugins = Get-ChildItem -Path $dist -Recurse -Filter "qwindows.dll" -ErrorAction SilentlyContinue
+          if (-not $plugins) { throw "Qt platform eklentisi (qwindows.dll) pakette yok" }
+          Write-Host "FFmpeg: $($ffmpeg[0].FullName)"
+          Write-Host "Boyut: $([math]::Round((Get-ChildItem $dist -Recurse | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
+
+      - name: "Smoke test: ShortsStudio.exe --selftest (0 ile bitmeli)"
+        shell: pwsh
+        run: |
+          $exe = "dist\$env:APP_NAME\$env:APP_NAME.exe"
+          # console=False olduğu için çıktı dosyaya alınır
+          & $exe --selftest --with-gui *> smoke.log
+          $code = $LASTEXITCODE
+          Get-Content smoke.log
+          Write-Host "EXIT_CODE=$code"
+          if ($code -ne 0) { throw "Smoke test başarısız (çıkış kodu $code)" }
+          $log = Get-Content smoke.log -Raw
+          if ($log -notmatch "TÜM KONTROLLER GEÇTİ") { throw "Selftest çıktısında başarı satırı yok" }
+          if ($log -notmatch "FFmpeg") { throw "Selftest FFmpeg satırı içermiyor" }
+          if ($log -notmatch "İnşirah") { throw "Selftest Türkçe glif testi içermiyor" }
+
+      - name: dist\ShortsStudio klasörünü zip'le
+        shell: pwsh
+        run: |
+          $zip = "$env:ZIP_NAME"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path "dist\$env:APP_NAME\*" -DestinationPath $zip -CompressionLevel Optimal
+          $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+          Write-Host "Zip hazır: $zip ($size MB)"
+          # İçerik kontrolü: exe zip kökünde olmalı
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)).Entries | Select-Object -ExpandProperty FullName
+          if ($entries -notcontains "$env:APP_NAME.exe") { throw "Zip içinde $env:APP_NAME.exe yok (kök)" }
+          Write-Host ("Zip içindeki dosya sayısı: " + $entries.Count)
+
+      - name: Artifact yükle (her çalıştırmada)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-windows-x64
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Smoke test günlüğünü artifact'a ekle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-logs
+          path: |
+            smoke.log
+            build/selftest.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: GitHub Release'e yükle (yalnızca tag push'larında)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP_NAME }}
+          name: "Shorts Studio ${{ github.ref_name }}"
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## Shorts Studio ${{ github.ref_name }} — Windows (x64)
+
+            1080×1920 / 30 FPS YouTube Shorts üretici. Tamamen **ücretsiz** araçlarla çalışır.
+
+            ### İndir
+            1. Aşağıdaki **ShortsStudio-windows-x64.zip** dosyasını indirin.
+            2. Zip'i bir klasöre çıkarın (tüm dosyaları birlikte tutun).
+            3. `ShortsStudio.exe` dosyasını çalıştırın.
+
+            Python kurmanız gerekmez; FFmpeg ve fontlar pakete dahildir.
+            Ayrıntılı kullanım: [README](https://github.com/${{ github.repository }}#readme)

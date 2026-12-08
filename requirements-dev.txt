@@ -1,0 +1,5 @@
+# Geliştirme / test / paketleme bağımlılıkları
+-r requirements.txt
+
+pytest>=7.4
+pyinstaller>=6.3

@@ -1,0 +1,21 @@
+# Shorts Studio — yerel çalışma verileri (yalnızca depo kökünde)
+/userdata/
+/output/
+/backgrounds/
+/demo_output/
+*.part
+/smoke.log
+/*.zip
+.venv/
+build/
+dist/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+
+# Gömülü fontlar ve ikon depoya dahildir (assets/) — hariç tutulmaz.
