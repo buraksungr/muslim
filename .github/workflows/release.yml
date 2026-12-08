@@ -45,6 +45,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt   # testler + PyInstaller 6.x pinli
+          python -m pip freeze > pip-freeze.txt
           python -m pip list --format=columns | Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pyinstaller|pytest"
 
       - name: FFmpeg ikilisini indir (imageio-ffmpeg)
@@ -62,6 +63,15 @@ jobs:
         run: |
           # -rA: her testin sonucu log'a yazılsın (CI'da hata ayıklama için)
           python -m pytest -m "not slow" -rA -q 2>&1 | Tee-Object -FilePath pytest.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            # Hata ayrıntılarını annotation olarak yayınla (API'den okunabilir)
+            $text = Get-Content pytest.log -Raw
+            $snippet = $text.Substring([Math]::Max(0, $text.Length - 5000))
+            $snippet = $snippet -replace "`r", ""
+            Write-Host "::error title=Pytest+hatasi::$($snippet)"
+          }
+          exit $rc
 
       - name: Test günlüğünü yükle (hata ayıklama)
         if: always()
