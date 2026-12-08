@@ -263,12 +263,10 @@ def build_proxy(spec: VideoSpec, *, size_name: str = DEFAULT_PROXY,
         writer.close()
         tmp.replace(target)
     except CancelledError:
-        writer.abort()
-        tmp.unlink(missing_ok=True)
+        _safe_abort(writer, tmp)
         raise
     except Exception:
-        writer.abort()
-        tmp.unlink(missing_ok=True)
+        _safe_abort(writer, tmp)
         raise
 
     prune_cache(keep=10)
@@ -276,6 +274,18 @@ def build_proxy(spec: VideoSpec, *, size_name: str = DEFAULT_PROXY,
     return PreviewProxy(target, float(spec.duration), width, height, fps,
                         from_cache=False, elapsed=time.time() - started,
                         has_audio=bool(mix_file), warnings=warnings)
+
+
+def _safe_abort(writer, tmp: Path) -> None:
+    """Yarım kalan proxy'yi güvenle temizler (kapanışta çökme olmasın)."""
+    try:
+        writer.abort()
+    except Exception:                             # noqa: BLE001
+        pass
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def proxy_info(path: str | Path) -> dict:
