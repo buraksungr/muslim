@@ -411,13 +411,11 @@ def test_workflow_contract() -> None:
     assert "cache: pip" in wf
     assert 'pytest -m "not slow"' in wf
     assert "build_windows.bat" in wf
-    assert "Compress-Archive" in wf
-    assert "ShortsStudio-windows-x64.zip" in wf
     assert "softprops/action-gh-release" in wf
     assert "generate_release_notes: true" in wf
     assert "contents: write" in wf
-    assert "upload-artifact" in wf            # workflow_dispatch → artifact
-    assert "--selftest" in wf                 # exe smoke testi
+    assert "upload-artifact" in wf            # elle çalıştırma → artifact
+    assert "--selftest" in wf                 # exe smoke testi korunuyor
 
 
 def test_bat_has_no_blocking_pause_in_ci() -> None:
@@ -433,3 +431,151 @@ def test_bat_has_no_blocking_pause_in_ci() -> None:
             raise AssertionError("Koşulsuz 'pause' satırı CI'yı kilitler")
         if "pause" in stripped and "ci_mode" not in stripped:
             raise AssertionError(f"Koşulsuz pause: {line.strip()}")
+
+
+# --------------------------------------------------------------------------- #
+# Konsolsuz (windowed) exe ve kurulum sözleşmeleri
+# --------------------------------------------------------------------------- #
+def test_logging_setup_survives_none_streams(tmp_path) -> None:
+    """``console=False`` exe'de sys.stdout/stderr None; bu çökmemeli (saha hatası)."""
+    import subprocess
+    import sys
+
+    logdir = tmp_path / "logs"
+    script = tmp_path / "none_streams.py"
+    script.write_text(
+        "import sys, runpy\n"
+        "sys.stdout = None\n"
+        "sys.stderr = None\n"
+        "sys.argv = ['launcher.py', '--selftest']\n"
+        "runpy.run_path(r'" + str(ROOT / "launcher.py") + "', run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=180,
+        env={**os.environ, "SETUP_LOG_DIR": str(logdir),
+             "SHORTS_STUDIO_HOME": str(tmp_path / "home")},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (logdir / "app.log").read_text(encoding="utf-8")
+    assert "SELFTEST_RESULT=PASS" in log
+    assert "sys.stderr is None" not in (proc.stdout + proc.stderr + log)
+
+
+def test_log_stream_fallback_records_prints(tmp_path) -> None:
+    """stdout None iken print() çağrıları günlüğe düşmeli (AttributeError yok)."""
+    from shorts_studio import logging_setup
+
+    logfile = tmp_path / "app.log"
+    saved_out, saved_err = sys.stdout, sys.stderr
+    logging_setup.setup_logging(logfile, force=True)
+    try:
+        sys.stdout = None
+        sys.stderr = None
+        logging_setup.setup_logging(logfile, force=True)
+        print("konsol yok ama bu satir loglanmali")
+        sys.stderr.write("stderr yazimi\n")
+        sys.stdout.flush()
+    finally:
+        sys.stdout, sys.stderr = saved_out, saved_err
+        logging_setup.setup_logging(tmp_path / "restore.log", force=True)
+    text = logfile.read_text(encoding="utf-8")
+    assert "konsol yok ama bu satir loglanmali" in text
+    assert "stderr yazimi" in text
+
+
+def test_app_data_uses_roaming_appdata(tmp_path, monkeypatch) -> None:
+    """Ayarlar %APPDATA%\\ShortsStudio altında olmalı; program klasörüne yazılmaz."""
+    from shorts_studio import config, logging_setup
+
+    monkeypatch.delenv("SHORTS_STUDIO_HOME", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    # Windows yol kuralını test etmek için platformu taklit et
+    monkeypatch.setattr(logging_setup, "is_windows", lambda: True)
+
+    assert logging_setup.app_data_root() == tmp_path / "Roaming" / "ShortsStudio"
+    assert logging_setup.local_app_data_root() == tmp_path / "Local" / "ShortsStudio"
+    home = config.app_home()
+    assert home == tmp_path / "Roaming" / "ShortsStudio"
+    # Paket klasörünün altında userdata oluşmamalı
+    assert "userdata" not in str(home)
+    assert config.config_path().parent == home
+
+
+def test_logs_dir_honours_setup_log_dir(tmp_path, monkeypatch) -> None:
+    from shorts_studio import logging_setup
+
+    monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "kurulum-loglari"))
+    assert logging_setup.logs_dir() == tmp_path / "kurulum-loglari"
+    assert (tmp_path / "kurulum-loglari").is_dir()
+
+
+def test_crash_handler_writes_and_notifies(tmp_path, monkeypatch) -> None:
+    """Yakalanmamış istisna günlüğe yazılmalı; MessageBox çağrısı yapılmalı."""
+    from shorts_studio import logging_setup
+
+    logfile = tmp_path / "crash.log"
+    logging_setup.setup_logging(logfile, force=True)
+    calls: list[tuple] = []
+
+    class _FakeUser32:
+        def MessageBoxW(self, hwnd, text, title, flags):
+            calls.append((text, title, flags))
+            return 1
+
+    class _FakeWindll:
+        user32 = _FakeUser32()
+
+    class _FakeCtypes:
+        windll = _FakeWindll()
+
+    monkeypatch.setattr(logging_setup, "is_windows", lambda: True)
+    monkeypatch.setitem(sys.modules, "ctypes", _FakeCtypes())  # type: ignore[arg-type]
+    try:
+        raise RuntimeError("test çökmesi")
+    except RuntimeError as exc:
+        logging_setup.log_exception("deneme", exc)
+        logging_setup.show_error_dialog("Başlık", "Gövde", logfile)
+
+    text = logfile.read_text(encoding="utf-8")
+    assert "test çökmesi" in text
+    assert "Traceback" in text
+    assert calls and "Gövde" in calls[0][0] and "crash.log" in calls[0][0]
+
+
+def test_installer_script_contract() -> None:
+    """Inno Setup betiği: sürüm parametresi, kullanıcı klasörü, dil, kaldırıcı."""
+    iss = (ROOT / "installer" / "ShortsStudio.iss").read_text(encoding="utf-8")
+    assert "OutputBaseFilename=ShortsStudio-Setup-{#AppVersion}" in iss
+    assert "PrivilegesRequired=lowest" in iss
+    assert r"{localappdata}\Programs\ShortsStudio" in iss
+    assert "compression=lzma2" in iss.lower()
+    assert "Turkish.isl" in iss and "Default.isl" in iss
+    assert "UninstallDisplayIcon" in iss
+    assert r'Source: "{#SourceDir}\*"' in iss and "recursesubdirs" in iss
+    assert "#define AppVersion" in iss and "ifndef AppVersion" in iss
+    assert "postinstall skipifsilent" in iss
+
+
+def test_workflow_uses_installer_not_zip() -> None:
+    """İş akışı setup exe üretmeli; zip üretmemeli/yüklememeli."""
+    wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "innosetup" in wf.lower()
+    assert "/DAppVersion=" in wf
+    assert "ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe" in wf
+    assert "Compress-Archive" not in wf
+    assert ".zip" not in wf.replace("${{", "")
+    assert "/VERYSILENT" in wf and "/SUPPRESSMSGBOXES" in wf
+    assert "unins" in wf                      # kaldırıcı testi
+    assert "test_gui_launch.ps1" in wf        # gerçek kullanıcı senaryosu
+    assert "smoke_test_exe.ps1" in wf         # --selftest adımı korunuyor
+
+
+def test_gui_launch_test_checks_window_handle() -> None:
+    """Smoke betiği argümansız açar, 15 sn bekler, MainWindowHandle != 0 ister."""
+    ps1 = (ROOT / "tools" / "test_gui_launch.ps1").read_text(encoding="utf-8")
+    assert "MainWindowHandle" in ps1
+    assert "WaitSeconds = 15" in ps1
+    assert "Traceback" in ps1
+    assert "Start-Process -FilePath $exePath -PassThru" in ps1   # argüman yok

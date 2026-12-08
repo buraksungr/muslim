@@ -2,8 +2,13 @@
 
 Hiçbir API anahtarı kodda sabit değildir. Anahtarlar kullanıcının makinesinde
 ``%APPDATA%\\ShortsStudio\\config.json`` (Windows) altında tutulur.
-Proje kökü şu sırayla aranır: SHORTS_STUDIO_HOME ortam değişkeni → PyInstaller
-bundle dizini → depo kökü.
+
+Kurallar:
+  * **Ayarlar/projeler** → ``%APPDATA%\\ShortsStudio`` (program klasörüne asla
+    yazılmaz; kurulum klasörü salt okunur olabilir).
+  * **Günlükler** → ``%LOCALAPPDATA%\\ShortsStudio\\logs`` (bkz. ``logging_setup``).
+  * ``SHORTS_STUDIO_HOME`` ortam değişkeni tüm kullanıcı verisi yolunu değiştirir
+    (testler ve CI bunu kullanır).
 """
 from __future__ import annotations
 
@@ -27,16 +32,23 @@ def bundle_dir() -> Path:
 
 
 def app_home() -> Path:
-    """Kullanıcı verilerinin (ayar, arka plan, çıktı) tutulduğu yazılabilir dizin."""
-    env = os.environ.get("SHORTS_STUDIO_HOME")
-    if env:
-        home = Path(env).expanduser()
-    elif is_frozen():
-        base = os.environ.get("APPDATA") or str(Path.home() / ".shorts_studio")
-        home = Path(base) / "ShortsStudio"
-    else:
-        home = bundle_dir() / "userdata"
-    home.mkdir(parents=True, exist_ok=True)
+    """Kullanıcı verilerinin (ayar, arka plan, çıktı) tutulduğu yazılabilir dizin.
+
+    Windows'ta ``%APPDATA%\\ShortsStudio``. Paketlenmiş olsun olmasın aynı yer
+    kullanılır: program klasörü (``Program Files`` / ``%LOCALAPPDATA%\\Programs``)
+    salt okunur olabilir. Geliştirme sırasında da bu yol geçerlidir.
+    """
+    from shorts_studio.logging_setup import app_data_root
+
+    home = app_data_root()
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # Son çare: geçici klasör (yine de çalışsın)
+        import tempfile
+
+        home = Path(tempfile.gettempdir()) / "ShortsStudio"
+        home.mkdir(parents=True, exist_ok=True)
     return home
 
 

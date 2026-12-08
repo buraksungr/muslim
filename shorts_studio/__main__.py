@@ -86,11 +86,17 @@ def _configure_environment() -> None:
 
 
 def _handle_exception(exc_type, exc, tb) -> None:
-    """Beklenmeyen hataları kullanıcıya kutu olarak göster (uygulama çökmesin)."""
+    """Beklenmeyen hataları günlüğe ve kullanıcıya bildir (uygulama çökmesin)."""
+    from shorts_studio import logging_setup
+
     text = "".join(traceback.format_exception(exc_type, exc, tb))
-    if sys.stderr is not None:
+    try:
+        logging_setup.get_logger("crash").critical("Yakalanmamış istisna:\n%s", text)
+    except Exception:  # noqa: BLE001
+        pass
+    if sys.stderr is not None:          # konsolsuz exe'de None (köprü kurulu olsa da)
         try:
-            print(text, file=sys.stderr)
+            sys.stderr.write(text)
         except (OSError, ValueError):
             pass
     try:
@@ -101,7 +107,7 @@ def _handle_exception(exc_type, exc, tb) -> None:
             QMessageBox.critical(None, "Beklenmeyen hata",
                                  "Bir hata oluştu ama uygulama çalışmaya devam ediyor.\n\n"
                                  + text[-1500:])
-    except Exception:  # pragma: no cover
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -218,9 +224,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="çıktıyı ayrıca bu dosyaya yaz (konsolsuz .exe için)")
     args, _unknown = parser.parse_known_args(argv)
 
+    # Günlükçü + sys.stdout/sys.stderr köprüsü (konsolsuz exe'de None olabilir).
+    from shorts_studio import logging_setup
+
+    logging_setup.setup_logging(args.log)
+    logging_setup.install_exception_hooks()
     if args.log:
+        # --log dosyasına da yaz (günlükçü zaten aynı dosyaya yazıyor)
         try:
-            _LOG_STREAMS.append(open(args.log, "w", encoding="utf-8"))  # noqa: SIM115
+            _LOG_STREAMS.append(open(args.log, "a", encoding="utf-8"))  # noqa: SIM115
         except OSError:
             pass
 
@@ -232,6 +244,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.selftest:
         return run_selftest(with_gui=args.with_gui)
 
+    try:
+        return _run_gui()
+    except BaseException as exc:  # noqa: BLE001 - çökme yerine açıklayıcı pencere
+        detail = logging_setup.log_exception("Arayüz başlatılamadı", exc)
+        logging_setup.show_error_dialog(
+            "Shorts Studio — başlatma hatası",
+            f"Arayüz başlatılamadı.\n\n{type(exc).__name__}: {exc}\n\n{detail[-1200:]}",
+            logging_setup.current_log_path,
+        )
+        return 1
+
+
+def _run_gui() -> int:
+    """QApplication + ana pencere (hatalar ``main`` içinde yakalanır)."""
     _configure_environment()
     sys.excepthook = _handle_exception
 
@@ -257,6 +283,13 @@ def main(argv: list[str] | None = None) -> int:
 
     window = MainWindow()
     window.show()
+    try:
+        from shorts_studio import logging_setup
+
+        logging_setup.get_logger("gui").info(
+            "ana pencere açıldı (sürüm=%s, platform=%s)", APP_VERSION, app.platformName())
+    except Exception:  # noqa: BLE001
+        pass
     return app.exec()
 
 
