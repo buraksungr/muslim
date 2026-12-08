@@ -27,6 +27,8 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
 
+from . import icons
+
 ASPECT = 1080 / 1920
 FRAME_RADIUS = 20
 
@@ -137,7 +139,9 @@ class VideoPreviewPlayer(QWidget):
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(6)
-        self.btn_play = QPushButton("▶")
+        self.btn_play = QPushButton()
+        self.btn_play.setIcon(icons.icon("play"))
+        self.btn_play.setIconSize(icons.icon_size(16))
         self.btn_play.setFixedWidth(40)
         self.btn_play.setToolTip("Oynat / duraklat (Boşluk)")
         self.btn_play.clicked.connect(self.toggle)
@@ -156,14 +160,18 @@ class VideoPreviewPlayer(QWidget):
         self.time_label.setMinimumWidth(86)
         bar.addWidget(self.time_label)
 
-        self.loop_btn = QPushButton("⟳")
+        self.loop_btn = QPushButton()
+        self.loop_btn.setIcon(icons.icon("repeat"))
+        self.loop_btn.setIconSize(icons.icon_size(16))
         self.loop_btn.setCheckable(True)
         self.loop_btn.setChecked(True)
         self.loop_btn.setFixedWidth(34)
         self.loop_btn.setToolTip("Döngü (sürekli oynat)")
         bar.addWidget(self.loop_btn)
 
-        self.mute_btn = QPushButton("🔊")
+        self.mute_btn = QPushButton()
+        self.mute_btn.setIcon(icons.icon("volume"))
+        self.mute_btn.setIconSize(icons.icon_size(16))
         self.mute_btn.setCheckable(True)
         self.mute_btn.setFixedWidth(34)
         self.mute_btn.setToolTip("Sesi kapat / aç")
@@ -278,18 +286,17 @@ class VideoPreviewPlayer(QWidget):
         opened = False
         try:
             import os
-            import subprocess
             import sys
+
+            from ..core import subproc
 
             if sys.platform.startswith("win"):
                 os.startfile(str(path))          # noqa: S606 - Windows API
                 opened = True
             elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(path)])
-                opened = True
+                opened = subproc.detach(["open", str(path)])
             else:
-                subprocess.Popen(["xdg-open", str(path)])
-                opened = True
+                opened = subproc.detach(["xdg-open", str(path)])
         except Exception as exc:                  # noqa: BLE001
             self._reason = f"{type(exc).__name__}: {exc}"
         self._external = opened
@@ -314,7 +321,7 @@ class VideoPreviewPlayer(QWidget):
             return False
         try:
             self._player.play()
-            self.btn_play.setText("❚❚")
+            self._set_play_icon(True)
             return True
         except Exception as exc:                  # noqa: BLE001
             self.warning.setText(f"Oynatma başlatılamadı: {exc}")
@@ -325,7 +332,13 @@ class VideoPreviewPlayer(QWidget):
     def pause(self) -> None:
         if self._player is not None:
             self._player.pause()
-        self.btn_play.setText("▶")
+        self._set_play_icon(False)
+
+    def _set_play_icon(self, playing: bool) -> None:
+        """Oynat/duraklat simgesi gömülü SVG'den gelir (glif karakteri yok)."""
+        self.btn_play.setIcon(icons.icon("pause" if playing else "play"))
+        self.btn_play.setIconSize(icons.icon_size(16))
+        self.btn_play.setToolTip("Duraklat (Boşluk)" if playing else "Oynat (Boşluk)")
 
     def toggle(self) -> None:
         if self._player is None:
@@ -338,7 +351,7 @@ class VideoPreviewPlayer(QWidget):
     def stop(self) -> None:
         if self._player is not None:
             self._player.stop()
-        self.btn_play.setText("▶")
+        self._set_play_icon(False)
         self.surface.clear()
         self.seek.setValue(0)
         self.time_label.setText("0:00 / " + _fmt(self._duration))
@@ -350,7 +363,7 @@ class VideoPreviewPlayer(QWidget):
     def set_muted(self, muted: bool) -> None:
         if self._audio is not None:
             self._audio.setMuted(bool(muted))
-        self.mute_btn.setText("🔇" if muted else "🔊")
+        self.mute_btn.setIcon(icons.icon("mute" if muted else "volume"))
 
     def is_playing(self) -> bool:
         if self._player is None:
@@ -383,7 +396,7 @@ class VideoPreviewPlayer(QWidget):
     def _on_state(self, state) -> None:
         playing = state == (self._player.PlaybackState.PlayingState
                             if self._player is not None else None)
-        self.btn_play.setText("❚❚" if playing else "▶")
+        self._set_play_icon(bool(playing))
 
     def _on_media_status(self, status) -> None:
         if self._player is None:
@@ -393,7 +406,7 @@ class VideoPreviewPlayer(QWidget):
                 self._player.setPosition(0)
                 self._player.play()
             else:
-                self.btn_play.setText("▶")
+                self._set_play_icon(False)
 
     def _on_error(self, *_args) -> None:
         message = ""

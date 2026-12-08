@@ -72,22 +72,62 @@ def test_layout_shrinks_to_fit() -> None:
         assert ln.y_top + ln.line_height <= H, "satır çerçevenin dışına taştı"
 
 
-def test_typewriter_finishes_at_75_percent() -> None:
+def test_reveal_finishes_near_75_percent() -> None:
+    """v1.2.1: daktilo/imleç yok — satırlar maske ile akar, ~%75'te biter."""
     spec = TextSpec()
     duration = 17.0
     layout = build_layout(spec, W, H, duration)
     bodies = [ln for ln in layout.lines if ln.kind == "body"]
-    last_char_time = max(ln.char_times[-1] for ln in bodies if ln.char_times)
-    # Son karakter, hedefin (0.75*duration) hemen altında ya da civarında bitmeli
-    assert last_char_time <= duration * 0.75 + spec.char_fade + 0.01
-    assert last_char_time >= duration * 0.45
-    # Karakterler kronolojik
-    for ln in bodies:
-        assert ln.char_times == sorted(ln.char_times)
+    assert bodies
+    last_end = max(ln.reveal_end for ln in bodies)
+    assert last_end <= duration * 0.75 + 0.05
+    assert last_end >= duration * 0.45
+    # Satırlar kronolojik ve üst üste binmez
+    starts = [ln.reveal_start for ln in bodies]
+    assert starts == sorted(starts)
+    for earlier, later in zip(bodies, bodies[1:]):
+        assert later.reveal_start >= earlier.reveal_start
 
 
-def test_char_fade_duration_is_015() -> None:
-    assert TextSpec().char_fade == 0.15
+def test_no_cursor_and_no_char_times() -> None:
+    """İmleç alanı ve harf zamanları tamamen kaldırıldı."""
+    spec = TextSpec()
+    assert not hasattr(spec, "cursor")
+    assert not hasattr(spec, "char_fade")
+    layout = build_layout(spec, W, H, 17.0)
+    assert not hasattr(layout, "cursor")
+    for line in layout.lines:
+        assert not hasattr(line, "char_times")
+
+
+def test_reveal_modes() -> None:
+    from muslim_studio.core.models import REVEAL_MODES
+
+    assert REVEAL_MODES["flow"] == "Akıcı"
+    assert REVEAL_MODES["word"] == "Kelime kelime"
+    spec = TextSpec(reveal_mode="word")
+    overlay = TextOverlay(spec, W, H, 12.0)
+    frame = np.zeros((H, W, 3), np.uint8)
+    overlay.composite(frame, 8.0)
+    assert frame.sum() > 0
+
+
+def test_flow_mask_has_soft_edge() -> None:
+    """Maske kenarı yumuşak olmalı: aynı satırda kısmi opaklıkta pikseller."""
+    import numpy as np
+
+    spec = TextSpec(body="Merhaba dünya bu bir deneme satırıdır gerçekten")
+    overlay = TextOverlay(spec, W, H, 17.0)
+    lay = overlay.layout
+    line = next(ln for ln in lay.lines if ln.kind == "body")
+    mid = line.reveal_start + 0.55 * (line.reveal_end - line.reveal_start)
+    frame_a = np.zeros((H, W, 3), np.uint8)
+    overlay.composite(frame_a, mid)
+    assert frame_a.sum() > 0
+    reveal = overlay._reveal_map(line, mid)
+    assert reveal is not None
+    # Kenarda 0 < alpha < 255 olan pikseller var (yarım harf değil, gradyan)
+    assert ((reveal > 8) & (reveal < 248)).any()
 
 
 def test_composite_changes_pixels_and_fades() -> None:

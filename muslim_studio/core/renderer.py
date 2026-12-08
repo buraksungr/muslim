@@ -246,6 +246,32 @@ def mix_cache_path(spec) -> Path:
     return folder / f"mix-{digest}.wav"
 
 
+def resolve_narration(spec, settings: dict | None, ctx: JobContext) -> tuple[str, list[str]]:
+    """Anlatım WAV'ını hazırlar → ``(yol, uyarılar)``.
+
+    * Dosya zaten varsa (arayüz "Ön izleme/Yeniden üret" ile ürettiyse) kullanılır.
+    * Yoksa :func:`services.narration_service.prepare_for_render` çağrılır.
+    * Hata/kota: **istisna atılmaz**; ``("", [neden])`` döner ve video müzikle
+      üretilir (kullanıcı isteği: "sessizce devam et ve nedenini söyle").
+    """
+    narration = getattr(spec, "narration", None)
+    if narration is None or not narration.enabled:
+        return "", []
+    path = str(getattr(narration, "path", "") or "")
+    if path and Path(path).is_file():
+        return path, []
+    try:
+        from ..services import narration_service
+
+        return narration_service.prepare_for_render(spec, settings or {}, ctx=ctx)
+    except Exception as exc:                     # noqa: BLE001 - render durmasın
+        from ..services.narration_service import friendly_error
+
+        summary, detail, _kind, _q = friendly_error(exc)
+        narration.error = summary
+        return "", [summary + (f" ({detail.splitlines()[0][:160]})" if detail else "")]
+
+
 def build_render_mix(spec, ctx: JobContext, out_dir: Path | None = None) -> tuple[str, list[str]]:
     """Anlatım + müzik karışımını hazırlar → (WAV yolu, uyarılar).
 
@@ -438,7 +464,6 @@ def render_video(
     warnings: list[str] = []
 
     width, height, fps = spec.width, spec.height, spec.fps
-    total_frames = max(1, int(round(spec.duration * fps)))
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = spec.file_stem
@@ -452,6 +477,21 @@ def render_video(
         warnings.append(bg.warning)
         ctx.log(bg.warning)
     ctx.progress(4.0, "Arka plan hazır", force=True)
+
+    # ------------------------------------------------- 1a) seslendirme
+    # Arayüz üretmişse dosya hazır; değilse ve anlatım açıksa **burada** üretilir
+    # (kota/anahtar hatasında video müzikle devam eder — istisna yok).
+    narration_path, narration_warnings = resolve_narration(spec, settings, ctx)
+    warnings.extend(narration_warnings)
+    for warning in narration_warnings:
+        ctx.log(warning)
+    if narration_path:
+        ctx.log(f"Anlatım: {Path(narration_path).name}")
+    # DİKKAT: anlatım süresi ``spec.duration``ı değiştirebilir (lead/tail).
+    # Kare sayısı **buradan sonra** hesaplanır; aksi hâlde ffmpeg ``-t`` ile
+    # erken kapanır ve boru kırılır ("Broken pipe", v1.2.1'de yakalandı).
+    total_frames = max(1, int(round(spec.duration * fps)))
+    ctx.progress(4.5, "Seslendirme hazır", force=True)
 
     # ------------------------------------------------------------ 1b) müzik
     music_path, music_source = resolve_music(spec, ctx)

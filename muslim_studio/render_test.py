@@ -10,7 +10,6 @@ yelpaze/yatay görsel) ve müziği gerçekten kodlar; FFmpeg ``ffprobe`` ile sü
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -60,7 +59,7 @@ def _probe(path: Path) -> dict:
     exe = resolve_ffmpeg()
     if not exe:
         raise RuntimeError("FFmpeg bulunamadı (imageio-ffmpeg eksik?)")
-    proc = subprocess.run([exe, "-hide_banner", "-i", str(path)],
+    proc = subproc.run([exe, "-hide_banner", "-i", str(path)],
                           capture_output=True, text=True, errors="replace")
     text = (proc.stderr or "") + (proc.stdout or "")
     info = {"text": text, "has_video": "Video: h264" in text,

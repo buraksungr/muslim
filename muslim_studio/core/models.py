@@ -57,6 +57,11 @@ FONT_WEIGHTS = {
     "semibold": "Yarı kalın",
     "italic": "İtalik",
 }
+#: Metin açığa çıkarma biçimleri (v1.2.1: imleç/daktilo yok)
+REVEAL_MODES = {
+    "flow": "Akıcı",           # soldan sağa yumuşak maske + hafif yukarı kayma
+    "word": "Kelime kelime",   # her kelime 250 ms'de belirir
+}
 
 DEFAULT_BACKGROUND_PROMPT = (
     "cinematic warm amber lit ancient stone archway with an open wooden studded door, "
@@ -207,7 +212,9 @@ class TextSpec:
     font_family: str = "EB Garamond"
     font_weight: str = "regular"
     line_spacing: float = 1.35
-    cursor: bool = True
+    #: Metin açığa çıkarma biçimi: ``flow`` (Akıcı — maske) veya ``word`` (Kelime kelime).
+    #: v1.2.1: imleç ve harf harf daktilo **kaldırıldı** (kullanıcı isteği).
+    reveal_mode: str = "flow"
     panel: bool = True
     #: Metnin arkasına yumuşak gradyan karartma (okunabilirlik; panelden bağımsız)
     scrim: bool = True
@@ -216,9 +223,9 @@ class TextSpec:
     shadow: bool = True
     body_start_ratio: float = 0.06   # vücut metni başlangıcı (video süresine oran)
     done_ratio: float = 0.75         # yazının biteceği an
-    char_fade: float = 0.15          # saniye
     fade_out: float = 1.0            # son saniye kararma
-    line_pause: float = 0.35         # satırlar arası bekleme
+    #: Satırlar arası boşluk (sn) — "Kelime kelime"de kelimeler arası ek pay
+    line_pause: float = 0.10
 
     def validate(self) -> None:
         if self.position not in TEXT_POSITIONS:
@@ -237,7 +244,8 @@ class TextSpec:
         self.offset_x = _clamp(self.offset_x, -1.0, 1.0)
         self.offset_y = _clamp(self.offset_y, 0.0, 1.0)
         self.done_ratio = _clamp(self.done_ratio, 0.3, 0.95)
-        self.char_fade = _clamp(self.char_fade, 0.05, 1.0)
+        if self.reveal_mode not in REVEAL_MODES:
+            self.reveal_mode = "flow"
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", self.color or ""):
             self.color = "#F3E4C2"
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", self.accent_color or ""):

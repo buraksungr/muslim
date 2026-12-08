@@ -14,12 +14,13 @@ Ses yoksa (``None``) video sessiz üretilir.
 """
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+
+from . import subproc
 from .music_audio import apply_fade, loop_to_duration
 from .music_library import write_wav
 from .narration_audio import (ROOM_RT60, apply_ducking, apply_echo, apply_echo_tail,
@@ -111,7 +112,7 @@ def _read_audio(path: str | Path, sample_rate: int) -> np.ndarray:
         raise RuntimeError("FFmpeg bulunamadı; müzik okunamadı.")
     cmd = [exe, "-v", "error", "-i", str(path), "-f", "f32le", "-acodec", "pcm_f32le",
            "-ac", "2", "-ar", str(sample_rate), "pipe:1"]
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subproc.run(cmd, capture_output=True)
     if proc.returncode != 0 or not proc.stdout:
         message = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError("Ses dosyası okunamadı: " +
@@ -249,8 +250,8 @@ def measure_loudness(path: str | Path) -> dict:
     cmd = [exe, "-hide_banner", "-nostdin", "-i", str(path), "-af",
            loudnorm_filter(), "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    except (OSError, subprocess.SubprocessError):
+        proc = subproc.run(cmd, capture_output=True, text=True, timeout=180)
+    except (OSError, subproc.SubprocessError):
         return {}
     text = proc.stderr or ""
     start = text.rfind("{")
@@ -278,7 +279,7 @@ def normalize_loudness(source: str | Path, target: str | Path,
     cmd = [exe, "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
            "-i", str(source), "-af", filter_text, "-ar", "48000", "-ac", "2",
            "-c:a", "pcm_s16le", str(target)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subproc.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0 or not Path(target).is_file():
         lines = (proc.stderr or "").strip().splitlines()
         raise RuntimeError("Ses normalizasyonu başarısız: "

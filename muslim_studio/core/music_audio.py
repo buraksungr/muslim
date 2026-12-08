@@ -77,8 +77,7 @@ def prepare_file(source: str | Path, duration: float, out_path: str | Path, *,
                  sr: int = SAMPLE_RATE, fade_in: float = 1.0, fade_out: float = 1.5,
                  loop: bool = True) -> Path:
     """Ses dosyasını video süresine uydurup WAV olarak yazar (FFmpeg girişi)."""
-    import subprocess
-
+    
     from .writer import resolve_ffmpeg
 
     exe = resolve_ffmpeg()
@@ -90,7 +89,7 @@ def prepare_file(source: str | Path, duration: float, out_path: str | Path, *,
         cmd += ["-stream_loop", "-1"]
     cmd += ["-i", str(source), "-t", f"{duration + 0.5:.3f}",
             "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "2", "-ar", str(sr), "pipe:1"]
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subproc.run(cmd, capture_output=True)
     if proc.returncode != 0 or not proc.stdout:
         msg = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError("Ses dosyası okunamadı: " + (msg[-1] if msg else "bilinmeyen hata"))

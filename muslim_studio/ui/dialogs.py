@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
+    QCheckBox, QFrame, QScrollArea, QSizePolicy, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -13,6 +13,7 @@ from .. import APP_NAME, APP_VERSION
 from ..config import config_path, save_settings
 from ..services.cloudflare import MODEL_FLUX, SUGGESTED_IMAGE_MODELS
 from ..services.quran import TURKISH_EDITIONS, Surah, fetch_surah
+from .dialog_layout import DialogScaffold, fit_dialog
 from .workers import FunctionWorker
 
 
@@ -47,13 +48,15 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: dict, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Ayarlar")
-        self.setMinimumWidth(620)
         self.settings = dict(settings)
         self._workers: list[FunctionWorker] = []
 
-        layout = QVBoxLayout(self)
-        tabs = QTabWidget(self)
-        layout.addWidget(tabs)
+        # Kaydırılan içerik + SABİT alt çubuk (Kaydet/İptal her zaman görünür)
+        self.scaffold = DialogScaffold(self, preferred=(720, 700),
+                                       minimum=(440, 340))
+        tabs = self.tabs = QTabWidget()
+        tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.scaffold.add_content(tabs, 1)
 
         # ---------------- API ----------------
         api_tab = QWidget()
@@ -108,7 +111,7 @@ class SettingsDialog(QDialog):
         cf_form.addRow(cf_test)
         api_layout.addWidget(cf_box)
 
-        gem_box = QGroupBox("Gemini — başlık/açıklama önerisi **ve seslendirme** (opsiyonel)")
+        gem_box = QGroupBox("Gemini — başlık/açıklama önerisi ve seslendirme (opsiyonel)")
         gem_form = QFormLayout(gem_box)
 
         # --- Birden fazla anahtar: liste + ekle/sil/sırala/test --------------- #
@@ -217,6 +220,8 @@ class SettingsDialog(QDialog):
         note.setWordWrap(True)
         api_layout.addWidget(note)
         api_layout.addStretch(1)
+        api_scroll = self._scroll_wrap_tab(api_tab)
+        tabs.addTab(api_scroll, "API Anahtarları")
 
         # ---------------- Çıktı / kodlama ----------------
         out_tab = QWidget()
@@ -263,16 +268,23 @@ class SettingsDialog(QDialog):
         out_form.addRow(self.write_txt)
         out_layout.addWidget(out_box)
         out_layout.addStretch(1)
+        tabs.addTab(self._scroll_wrap_tab(out_tab), "Çıktı")
 
-        tabs.addTab(api_tab, "API Anahtarları")
-        tabs.addTab(out_tab, "Çıktı")
+        # Sabit alt çubuk: Enter = Kaydet, Esc = İptal
+        self.btn_save = self.scaffold.add_primary("Kaydet", self._save)
+        self.btn_cancel = self.scaffold.add_secondary("İptal", self.reject)
+        self.scaffold.finish()
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, self)
-        buttons.button(QDialogButtonBox.Save).setText("Kaydet")
-        buttons.button(QDialogButtonBox.Cancel).setText("İptal")
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+    @staticmethod
+    def _scroll_wrap_tab(page: QWidget) -> QScrollArea:
+        """Sekme içeriğini dikey kaydırılabilir yapar (uzun ayar listeleri)."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        area.setWidget(page)
+        return area
 
     # ------------------------------------------------------------------ #
     @staticmethod
@@ -564,14 +576,15 @@ class QuranDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, default_surah: int = 94):
         super().__init__(parent)
         self.setWindowTitle("Sure / ayet getir — api.alquran.cloud (anahtarsız)")
-        self.setMinimumSize(640, 620)
         self.surah: Surah | None = None
         self._worker: FunctionWorker | None = None
         self.result_title = ""
         self.result_subtitle = ""
         self.result_body = ""
 
-        layout = QVBoxLayout(self)
+        # Kaydırılan içerik + sabit alt çubuk (butonlar ekran dışında kalmaz)
+        self.scaffold = DialogScaffold(self, preferred=(680, 700), minimum=(460, 380))
+        layout = self.scaffold.content_layout
         info = QLabel(
             "Türkçe meal ücretsiz <b>api.alquran.cloud</b> servisinden indirilir. "
             "Ayetler hiçbir zaman yapay zekâ ile üretilmez; indirdikten sonra düzenleyebilirsiniz."
@@ -627,20 +640,18 @@ class QuranDialog(QDialog):
         self.preview = QPlainTextEdit()
         self.preview.setPlaceholderText("Meal burada görünecek…")
         self.preview.setFont(QFont("EB Garamond", 12))
+        self.preview.setMinimumHeight(220)
         layout.addWidget(self.preview, 1)
 
         self.title_label = QLabel("—")
         self.title_label.setProperty("role", "section")
         layout.addWidget(self.title_label)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
-        buttons.button(QDialogButtonBox.Ok).setText("Metne uygula")
-        buttons.button(QDialogButtonBox.Cancel).setText("İptal")
-        buttons.accepted.connect(self._apply)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setEnabled(False)
-        self._ok_button = buttons.button(QDialogButtonBox.Ok)
-        layout.addWidget(buttons)
+        ok_button = self.scaffold.add_primary("Metne uygula", self._apply)
+        self.scaffold.add_secondary("İptal", self.reject)
+        ok_button.setEnabled(False)
+        self._ok_button = ok_button
+        self.scaffold.finish()
 
     # ------------------------------------------------------------------ #
     def _fetch(self) -> None:
@@ -707,8 +718,8 @@ class TextSuggestionDialog(QDialog):
     def __init__(self, suggestion, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Yayın metni — Gemini önerisi")
-        self.setMinimumWidth(560)
-        layout = QVBoxLayout(self)
+        self.scaffold = DialogScaffold(self, preferred=(620, 520), minimum=(420, 320))
+        layout = self.scaffold.content_layout
         note = QLabel(
             "Bu metin yalnızca .txt dosyasına ve YouTube açıklamasına yazılır; "
             "video içindeki ayet metni değiştirilmez."
@@ -727,12 +738,9 @@ class TextSuggestionDialog(QDialog):
         form.addRow("Hashtag:", self.tags_edit)
         layout.addLayout(form)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
-        buttons.button(QDialogButtonBox.Ok).setText("Kullan")
-        buttons.button(QDialogButtonBox.Cancel).setText("İptal")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.scaffold.add_primary("Kullan", self.accept)
+        self.scaffold.add_secondary("İptal", self.reject)
+        self.scaffold.finish()
 
     def values(self) -> tuple[str, str, list[str]]:
         tags = [t for t in self.tags_edit.text().replace(",", " ").split() if t]
@@ -744,8 +752,8 @@ class AboutDialog(QDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} Hakkında")
-        self.setMinimumWidth(560)
-        layout = QVBoxLayout(self)
+        self.scaffold = DialogScaffold(self, preferred=(600, 520), minimum=(400, 300))
+        layout = self.scaffold.content_layout
         title = QLabel(f"<h2 style='color:#C9A227'>{APP_NAME}</h2>"
                        f"<p style='color:#A2957F'>Sürüm {APP_VERSION} — tamamen ücretsiz araçlarla "
                        "YouTube Shorts (1080×1920, 30 FPS) üretir.</p>")
@@ -762,8 +770,5 @@ class AboutDialog(QDialog):
         )
         body.setWordWrap(True)
         layout.addWidget(body)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
-        buttons.button(QDialogButtonBox.Close).setText("Kapat")
-        buttons.rejected.connect(self.reject)
-        buttons.accepted.connect(self.accept)
-        layout.addWidget(buttons)
+        self.scaffold.add_primary("Kapat", self.accept)
+        self.scaffold.finish()

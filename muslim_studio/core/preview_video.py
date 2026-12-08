@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +26,7 @@ import cv2
 import numpy as np
 
 from ..config import cache_dir
+from . import subproc
 from .models import VideoSpec
 from .renderer import Scene, resolve_background
 from .runner import JobContext, CancelledError
@@ -294,7 +294,7 @@ def proxy_info(path: str | Path) -> dict:
     if not exe:
         return {}
     cmd = [exe, "-hide_banner", "-i", str(path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subproc.run(cmd, capture_output=True, text=True)
     text = proc.stderr or ""
     info: dict = {"path": str(path)}
     for line in text.splitlines():

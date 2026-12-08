@@ -43,6 +43,22 @@ VOICES_URL = f"{API_ROOT}/voices"
 #: Modelin tam adı (generateContent yolu)
 MODEL_PATH = f"{API_ROOT}/models/{TTS_MODEL}"
 
+
+def _join(root: str, path: str) -> str:
+    """Mutlak ``path`` verilirse kökü yok say (testte sahte sunucu için)."""
+    if path.startswith(("http://", "https://")):
+        return path
+    return f"{root.rstrip('/')}/{path.lstrip('/')}"
+
+
+def _urls() -> tuple[str, str]:
+    """``(voices_url, model_path)`` — ``API_ROOT`` her çağrıda okunur.
+
+    Sabitler yerine fonksiyon: testler ``API_ROOT``'u değiştirip istekleri
+    taşıma katmanında (gerçek HTTP) sahte bir sunucuya yönlendirebilsin.
+    """
+    return _join(API_ROOT, "/voices"), _join(API_ROOT, f"/models/{TTS_MODEL}")
+
 #: Unary yanıt WAV'dır; yine de açıkça istenir.
 RESPONSE_FORMAT = {"type": "audio", "mime_type": "audio/wav", "sample_rate": 24000}
 
@@ -216,8 +232,12 @@ def parse_voices(payload: object) -> list[VoiceInfo]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        voice_id = str(item.get("id") or item.get("name") or "").strip()
-        if voice_id.startswith("voices/"):
+        voice_id = str(item.get("voiceId") or item.get("voice_id")
+                       or item.get("id") or item.get("name") or "").strip()
+        # "models/gemini-3.8-flash-tts/voices/Fola" → "Fola"
+        if "/voices/" in voice_id:
+            voice_id = voice_id.rsplit("/voices/", 1)[1]
+        elif voice_id.startswith("voices/"):
             voice_id = voice_id[len("voices/"):]
         display = str(item.get("displayName") or item.get("display_name") or "").strip()
         if not voice_id and display:
@@ -263,6 +283,9 @@ def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
 
     walk(payload)
     lowered = f"{quota_id} {detail}".lower()
+    # "limit: 0" → model bu anahtarda **kapalı** (günlük limit 0)
+    if limit is None and ("limit: 0" in lowered or "limit 0" in lowered):
+        limit = 0
     zero = limit == 0
     if status == 429 or "resource_exhausted" in lowered or "quota" in lowered:
         if zero:
@@ -284,8 +307,15 @@ def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
             message += f"\nSunucu: {detail[:300]}"
         return message, kind, zero
     if status in (400, 401, 403):
-        return (f"Gemini TTS isteği reddedildi (HTTP {status}). Anahtarı kontrol edin → "
-                "seslendirme yapılmadı.\n" + detail[:300], "auth", False)
+        # 400 çoğunlukla "API key not valid"; 403 ise yetki/permission.
+        auth_hint = ("api key" in lowered or "api_key" in lowered or "permission" in lowered
+                     or status in (401, 403))
+        return (
+            (f"Gemini TTS isteği reddedildi (HTTP {status}). Anahtarı kontrol edin → "
+             "seslendirme yapılmadı.\n" if auth_hint else
+             f"Gemini TTS isteği reddedildi (HTTP {status}) → seslendirme yapılmadı.\n")
+            + detail[:300],
+            "auth" if auth_hint else "other", False)
     if status == 404:
         return (f"Gemini TTS modeli bulunamadı ({TTS_MODEL}) → seslendirme yapılmadı.\n"
                 + detail[:300], "model", False)
@@ -323,7 +353,8 @@ class GeminiTtsClient:
         self._require_key()
         params = {"pageSize": 1000}
         try:
-            resp = self.session.get(VOICES_URL, headers=self._headers(),
+            voices_url, _model = _urls()
+            resp = self.session.get(voices_url, headers=self._headers(),
                                     params=params, timeout=min(45.0, self.timeout))
         except requests.exceptions.RequestException as exc:
             raise NarrationError(
@@ -357,23 +388,25 @@ class GeminiTtsClient:
         if not (text or "").strip():
             raise NarrationError("Seslendirilecek metin boş.", kind="input")
         part: dict = {"text": text}
-        metadata: dict = {}
-        if voice:
-            metadata["speaker"] = voice
+        # Stil metne **yazılmaz**: ``speech_metadata`` sözdizimi gereği istek
+        # gövdesinin üst düzeyinde taşınır (spoken text birebir okunur).
+        metadata: dict = {"speaker": voice or TTS_VOICE}
         if (style or "").strip():
             metadata["style"] = style.strip()
-        if metadata:
-            part["speech_metadata"] = metadata
         body = {
             "contents": [{"role": "user", "parts": [part]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
-                "speechConfig": [{"voice": voice or TTS_VOICE}],
+                # Ses seçimi *yalnızca* burada; başka sese sessizce geçilmez.
+                "speechConfig": {"voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice or TTS_VOICE}}},
             },
             "response_format": dict(RESPONSE_FORMAT),
+            "speech_metadata": metadata,
         }
         try:
-            resp = self.session.post(MODEL_PATH + ":generateContent",
+            _voices, model_path = _urls()
+            resp = self.session.post(model_path + ":generateContent",
                                      headers=self._headers(),
                                      data=json.dumps(body, ensure_ascii=False),
                                      timeout=self.timeout)

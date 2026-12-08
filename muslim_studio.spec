@@ -30,6 +30,8 @@ datas = [
     ("assets/icon.png", "assets"),
     ("assets/icon.ico", "assets"),
     ("assets/check.png", "assets"),
+    # v1.2.1: gömülü SVG simge seti (glif/emoji simge yok)
+    ("assets/icons", "assets/icons"),
 ]
 
 # --- FFmpeg: imageio-ffmpeg ile gelen ikiliyi pakete koy -----------------------
@@ -88,6 +90,9 @@ hiddenimports = [
     "PIL._tkinter_finder",
     "imageio_ffmpeg",
     "imageio_ffmpeg.binaries",
+    # SVG simgeler: QSvgRenderer + Qt SVG eklenti motoru
+    "PySide6.QtSvg",
+    "PySide6.QtSvgWidgets",
 ]
 try:
     from PyInstaller.utils.hooks import collect_submodules
@@ -108,7 +113,9 @@ try:
     from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
     for pkg in ("PySide6",):
-        for pattern in ("plugins/multimedia/*", "plugins/tls/*"):
+        # ``imageformats`` → SVG okuyucu, ``iconengines`` → QIcon SVG motoru
+        for pattern in ("plugins/multimedia/*", "plugins/tls/*",
+                        "plugins/imageformats/*", "plugins/iconengines/*"):
             try:
                 datas += collect_data_files(pkg, includes=[pattern])
             except Exception:

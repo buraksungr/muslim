@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 import threading
 from dataclasses import dataclass
+from typing import Any
 from pathlib import Path
 
+from . import subproc
 from .audio import AUDIO_PIPELINE, is_audio_file
 
 
@@ -85,10 +86,8 @@ def ffmpeg_path() -> str:
 
 
 def _creation_flags() -> int:
-    """Windows'ta konsol penceresi açılmasını engelle."""
-    if sys.platform.startswith("win"):
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-    return 0
+    """Windows'ta konsol penceresi açılmasını engelle (tek kaynak: ``subproc``)."""
+    return subproc.CREATE_NO_WINDOW if subproc.is_windows() else 0
 
 
 @dataclass
@@ -125,9 +124,8 @@ def probe_audio(path: str) -> tuple[bool, str]:
     exe = _ffmpeg_exe()
     cmd = [exe, "-hide_banner", "-v", "error", "-i", path, "-t", "0.4", "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25,
-                              creationflags=_creation_flags())
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        proc = subproc.run(cmd, capture_output=True, text=True, timeout=25)
+    except (OSError, subproc.TimeoutExpired) as exc:
         return False, f"Ses dosyası denetlenemedi: {exc}"
     if proc.returncode != 0:
         msg = (proc.stderr or "").strip().splitlines()
@@ -141,7 +139,7 @@ class VideoWriter:
     def __init__(self, output_path: str | Path, options: EncodeOptions):
         self.output = Path(output_path)
         self.opts = options
-        self.proc: subprocess.Popen | None = None
+        self.proc: Any = None
         self._stderr_tail: list[str] = []
         self._stderr_thread: threading.Thread | None = None
         self._closed = False
@@ -235,12 +233,13 @@ class VideoWriter:
         cmd += [str(self.output)]
         return cmd
 
-    def _spawn(self, with_audio: bool, has_music: bool = False) -> subprocess.Popen:
+    def _spawn(self, with_audio: bool, has_music: bool = False):
         cmd = self._build_command(with_audio, has_music)
         self._stderr_tail = []
-        proc = subprocess.Popen(
-            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE, bufsize=0, creationflags=_creation_flags(),
+        # NOT: konsol penceresi açılmaması için tek geçiş noktası ``subproc``
+        proc = subproc.popen(
+            cmd, stdin=subproc.PIPE, stdout=subproc.DEVNULL,
+            stderr=subproc.PIPE, bufsize=0,
         )
 
         def _drain():
@@ -298,7 +297,7 @@ class VideoWriter:
                 pass
             try:
                 proc.wait(timeout=180)
-            except subprocess.TimeoutExpired:
+            except subproc.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=15)
             ok = proc.returncode == 0
@@ -326,7 +325,7 @@ class VideoWriter:
             try:
                 self.proc.terminate()
                 self.proc.wait(timeout=8)
-            except (subprocess.TimeoutExpired, OSError):
+            except (subproc.TimeoutExpired, OSError):
                 try:
                     self.proc.kill()
                 except OSError:
@@ -356,10 +355,10 @@ def ffmpeg_info() -> dict:
     """Tanılama için FFmpeg sürüm bilgisi."""
     exe = ffmpeg_path()
     try:
-        out = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=15,
-                             creationflags=_creation_flags()).stdout.splitlines()
+        out = subproc.run([exe, "-version"], capture_output=True, text=True,
+                          timeout=15).stdout.splitlines()
         version = out[0] if out else ""
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subproc.TimeoutExpired):
         version = ""
     return {"path": exe, "version": version, "exists": Path(exe).exists(),
             "disk": shutil.disk_usage(Path(exe).resolve().anchor or "/").free}
