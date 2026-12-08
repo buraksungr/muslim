@@ -65,11 +65,15 @@ jobs:
           python -m pytest -m "not slow" -rA -q 2>&1 | Tee-Object -FilePath pytest.log
           $rc = $LASTEXITCODE
           if ($rc -ne 0) {
-            # Hata ayrıntılarını annotation olarak yayınla (API'den okunabilir)
-            $text = Get-Content pytest.log -Raw
-            $snippet = $text.Substring([Math]::Max(0, $text.Length - 5000))
-            $snippet = $snippet -replace "`r", ""
-            Write-Host "::error title=Pytest+hatasi::$($snippet)"
+            # Hata ayrıntılarını annotation olarak yayınla.
+            # Not: workflow komutları tek satırdır → satır sonları %0A olarak kodlanır.
+            $key = Select-String -Path pytest.log -Pattern "^(FAILED|ERROR)|^E  |^E\s|assert" |
+                   Select-Object -First 40 | ForEach-Object { $_.Line.Trim() }
+            if (-not $key) { $key = (Get-Content pytest.log -Tail 40) }
+            $msg = ($key -join "%0A")
+            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")   # % kaçışı sonra düzelt
+            if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
+            Write-Host "::error title=Pytest-hatasi::$msg"
           }
           exit $rc
 
