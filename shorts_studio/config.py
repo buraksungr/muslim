@@ -1,0 +1,131 @@
+"""Yol yönetimi ve yerel ayar dosyası.
+
+Hiçbir API anahtarı kodda sabit değildir. Anahtarlar kullanıcının makinesinde
+``%APPDATA%\\ShortsStudio\\config.json`` (Windows) altında tutulur.
+Proje kökü şu sırayla aranır: SHORTS_STUDIO_HOME ortam değişkeni → PyInstaller
+bundle dizini → depo kökü.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+
+def is_frozen() -> bool:
+    """PyInstaller ile paketlenmiş mi?"""
+    return bool(getattr(sys, "frozen", False))
+
+
+def bundle_dir() -> Path:
+    """Salt-okunur varlıkların (assets/) bulunduğu dizin."""
+    if is_frozen():
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent.parent
+
+
+def app_home() -> Path:
+    """Kullanıcı verilerinin (ayar, arka plan, çıktı) tutulduğu yazılabilir dizin."""
+    env = os.environ.get("SHORTS_STUDIO_HOME")
+    if env:
+        home = Path(env).expanduser()
+    elif is_frozen():
+        base = os.environ.get("APPDATA") or str(Path.home() / ".shorts_studio")
+        home = Path(base) / "ShortsStudio"
+    else:
+        home = bundle_dir() / "userdata"
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def ensure_dir(path: str | Path) -> Path:
+    p = Path(path).expanduser()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+ASSETS_DIR = bundle_dir() / "assets"
+FONTS_DIR = ASSETS_DIR / "fonts"
+
+
+def backgrounds_dir() -> Path:
+    return ensure_dir(app_home() / "backgrounds")
+
+
+def cache_dir() -> Path:
+    return ensure_dir(app_home() / "cache")
+
+
+def default_output_dir() -> Path:
+    return ensure_dir(app_home() / "output")
+
+
+def config_path() -> Path:
+    return app_home() / "config.json"
+
+
+# --------------------------------------------------------------------------- #
+# Ayar dosyası
+# --------------------------------------------------------------------------- #
+DEFAULT_SETTINGS: dict = {
+    # --- API anahtarları (asla kodda sabit değil) ---
+    "cloudflare_account_id": "",
+    "cloudflare_api_token": "",
+    "gemini_api_key": "",
+    # --- Yollar ---
+    "output_dir": str(default_output_dir()),
+    "last_project_dir": "",
+    # --- Video varsayılanları ---
+    "last_background_prompt": (
+        "cinematic warm amber lit ancient stone archway with an open wooden studded door, "
+        "glowing hanging brass lanterns, soft sunlight rays from the doorway, dust particles, "
+        "empty space on the right for text, vertical composition, no text, no people"
+    ),
+    "default_duration": 17,
+    # --- Görünüm ---
+    "window_geometry": "",
+    "preview_quality": "medium",
+}
+
+
+def load_settings() -> dict:
+    """Ayar dosyasını okur; eksik anahtarlar varsayılanla tamamlanır."""
+    data = dict(DEFAULT_SETTINGS)
+    path = config_path()
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data.update({k: loaded[k] for k in loaded})
+        except (OSError, ValueError):
+            # Bozuk ayar dosyası uygulamayı kilitlemesin.
+            pass
+    return data
+
+
+def save_settings(settings: dict) -> None:
+    """Ayarları atomik olarak yazar (yarım kalan dosya bırakmaz)."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(settings, ensure_ascii=False, indent=2)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".config-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def secret_status(settings: dict) -> dict[str, bool]:
+    """Hangi API anahtarının girilmiş olduğunu döndürür (arayüzde ✓ göstermek için)."""
+    return {
+        "cloudflare": bool(settings.get("cloudflare_account_id") and settings.get("cloudflare_api_token")),
+        "gemini": bool(settings.get("gemini_api_key")),
+    }
