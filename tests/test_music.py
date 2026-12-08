@@ -26,7 +26,7 @@ from muslim_studio.core.music_builtin import (  # noqa: E402
     SAMPLE_RATE, generate_music, normalize, render_drone, render_ney,
 )
 from muslim_studio.core.music_model import (  # noqa: E402
-    MAQAMS, MUSIC_MODES, MusicSpec, base_frequency, maqam_of, mood_of,
+    MAQAMS, MUSIC_MODES, MODE_ORDER, MusicSpec, base_frequency, maqam_of, mood_of,
 )
 
 SR = SAMPLE_RATE
@@ -75,7 +75,10 @@ def test_music_spec_validate_and_describe() -> None:
     spec = MusicSpec(mode="bilinmeyen", maqam="yok", base_note="Q")
     spec.validate()
     assert spec.mode == "builtin" and spec.maqam == "huseyni" and spec.base_note == "D"
-    assert set(MUSIC_MODES) == {"builtin", "ai", "library", "none"}
+    # "search": telifsiz müzik araması (Openverse/Freesound) — v1.2.0
+    assert set(MUSIC_MODES) == {"search", "builtin", "ai", "library", "none"}
+    # Kullanıcı isteğiyle kaynak sırası sabittir
+    assert MODE_ORDER == ("search", "builtin", "ai", "library", "none")
 
 
 def test_mood_and_base_note_helpers() -> None:
@@ -101,7 +104,10 @@ def test_generate_exact_duration_stereo_no_nan_no_clip() -> None:
     peak_db = 20 * np.log10(max(1e-9, float(np.max(np.abs(audio)))))
     rms_db = 20 * np.log10(max(1e-9, float(np.sqrt(np.mean(audio ** 2)))))
     assert peak_db < -3.0
-    assert -22.0 <= rms_db <= -18.0
+    # normalize() artık LUFS hedefli (−20 LUFS ⇒ RMS ≈ −23,8 dBFS)
+    from muslim_studio.core.loudness import integrated_lufs
+
+    assert -22.0 <= integrated_lufs(audio, SR) <= -18.0
     # stereo: kanallar birebir aynı olmamalı (genişlik)
     assert not np.array_equal(audio[:, 0], audio[:, 1])
 

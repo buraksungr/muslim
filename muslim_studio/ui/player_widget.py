@@ -77,6 +77,16 @@ class PlayerWidget(QWidget):
         self._tick()
         return ok
 
+    def load_url(self, url: str) -> bool:
+        ok = self.player.load_url(url)
+        if not ok:
+            self.error_label.setVisible(True)
+            self.error_label.setText(self.player.error or "Ön dinleme açılamadı.")
+            return False
+        self.backend_label.setText("ön dinleme (ağ)")
+        self.progress.setValue(0)
+        return True
+
     def load_array(self, audio, sample_rate: int) -> bool:
         path = self.player.load_array(audio, sample_rate)
         if path is None:

@@ -26,8 +26,9 @@ import numpy as np
 from .music_model import Maqam, MusicSpec, base_frequency, maqam_of, mood_of
 
 SAMPLE_RATE = 48000
-#: Hedef ses düzeyi (yaklaşık -20 LUFS; tepe < -3 dBFS)
-TARGET_RMS_DBFS = -20.0
+#: Hedef ses düzeyi (tek başına müzik ≈ -20 LUFS; tepe ≤ -3 dBFS)
+TARGET_LUFS = -20.0
+TARGET_RMS_DBFS = -20.0          # kaba ön ayar (RMS)
 PEAK_CEILING_DBFS = -3.0
 
 
@@ -182,7 +183,9 @@ def render_drone(spec: MusicSpec, duration: float, rng: np.random.Generator,
     # hafif parlaklık: duyguya göre yüksek harmonikleri kıs
     if mood["brightness"] < 0.4:
         out = _lowpass_fft(out, sr, 1800.0)
-    out = _highpass_fft(out, sr, 45.0)
+    # v1.2.0: 55 Hz altı bas **yok**; drone 90–300 Hz bandında kalır.
+    out = _highpass_fft(out, sr, 68.0)
+    out = _lowpass_fft(out, sr, 420.0)
     peak = float(np.max(np.abs(out))) or 1.0
     return (0.42 * out / peak).astype(np.float32)
 
@@ -203,51 +206,146 @@ def _phrase_plan(rng: np.random.Generator, duration: float, mood: dict) -> list[
     """(başlangıç, uzunluk) cümle listesi üretir — aralarda nefes boşluğu."""
     tempo_scale = 60.0 / max(40.0, mood["bpm"])
     phrases: list[tuple[float, float]] = []
-    t = rng.uniform(1.5, 3.0)
+    # v1.2.0: başta "ölü sessizlik" olmasın — ilk cümle ~0,4–1,0 sn'de başlar
+    # (1 sn fade-in ile birlikte müzik hemen duyulur).
+    t = rng.uniform(0.35, 1.0)
     while t < duration - 1.0:
-        length = rng.uniform(4.0, 7.5) * tempo_scale
+        # v1.2.0: daha uzun cümleler (5–7 sn) + daha uzun nefes (2,2–3,6 sn)
+        length = rng.uniform(4.8, 7.2) * tempo_scale
         length = min(length, duration - t - 0.4)
         if length < 1.5:
             break
         phrases.append((t, length))
-        gap = rng.uniform(1.2, 2.8) * tempo_scale
+        gap = rng.uniform(2.2, 3.6) * tempo_scale
         t += length + gap
     return phrases
 
 
 def _melody_notes(rng: np.random.Generator, maqam: Maqam, length: float,
                   mood: dict) -> list[tuple[float, float, int]]:
-    """Bir cümle için (offset, süre, perde_indeksi+oktav) listesi.
+    """Bir cümle için (offset, süre, perde_indeksi + 7*oktav) listesi.
 
-    Kısıtlı rastgele yürüyüş: küçük aralıklar, seyir yönü makama uygun
-    (Hicaz'da yükselip karara iniş), cümle sonunda asma kalış.
+    **v1.2.0 — "tek nota" hatasının kökü:** eski sürüm ``index`` değişkenini
+    cümle içinde güncelliyordu ama ``pitch`` her adımda aynı ``index``'ten
+    türetildiği için yürüyüş çoğu zaman tek perdeye kilitleniyordu; cümle
+    sonunda ``cadence`` seçimi de aynı perdeye düşünce parça tek notaya
+    yapışıyordu. Yeni üretici:
+
+    * **Cümle = 4–7 nota** (duygu yoğunluğuna göre).
+    * **Seyir yönü**: makam ``descends`` ise yüksekten karara iniş (asma kalış
+      ile), değilse karardan yukarı çıkış. Her cümle en az 3 farklı perde
+      kullanır (garanti).
+    * **Aralık dağılımı**: ağırlıklı küçük aralıklar (0/±1/±2 derece), ara sıra
+      ±3-4 (uzun cümlelerde) — rastgele yürüyüş yerine yön eğilimli.
+    * **Karara dönüş**: son nota her zaman makamın cadence perdelerinden biri;
+      cümle uzunsa son 2 nota karara yaklaşır.
+    * **Nefes**: notalar arasında 0,02–0,18 sn artikülasyon; cümleler arasında
+      1,2–2,8 sn boşluk (``_phrase_plan``).
     """
     notes: list[tuple[float, float, int]] = []
-    count = max(2, int(round(len(maqam.cents) - 1) * mood["density"] * 1.6))
-    # Başlangıç perdesi: makamın orta-üst bölgesi
-    index = rng.choice([3, 4, 5])
-    octave = mood["octave"]
-    step_choices = [-2, -1, -1, 1, 1, 2] if not maqam.descends else [-2, -1, -1, 0, 1]
-    remaining = length
-    for i in range(count):
-        if remaining <= 0.25:
+    density = float(mood.get("density", 0.45))
+    # v1.2.0: cümleler 5–8 nota (4–7 yerine); vibrato ve perde çeşitliliği artar
+    count = int(max(5, min(8, round(5 + density * 3.0 + rng.uniform(-0.6, 0.6)))))
+    # Ney, drone kararının **bir oktav üstünde** (yaklaşık 293–590 Hz) gezer:
+    # ney'in tiz/orta kaydı; 55 Hz altı bas üretilmez.
+    base_octave = int(mood.get("octave", 0)) + 1
+
+    scale = list(maqam.cents)
+    highest = len(scale) - 1                       # 7 (oktav)
+
+    # --- seyir planı -----------------------------------------------------
+    if maqam.descends:
+        # yüksekten karara iniş: 5–7 arası başlangıç, karar 0 hedef
+        start_index = int(rng.integers(4, highest + 1))
+        target_index = int(rng.choice(maqam.cadence)) if maqam.cadence else 0
+        ascend_first = rng.random() < 0.35          # bazen önce bir tırmanış
+    else:
+        start_index = int(rng.integers(0, 3))
+        target_index = int(rng.choice(maqam.cadence)) if maqam.cadence else highest - 1
+        ascend_first = True
+
+    # --- perde dizisi (derece + oktav) -----------------------------------
+    degrees: list[tuple[int, int]] = []
+    index, octave = start_index, base_octave
+    if ascend_first:
+        peak = min(highest, index + int(rng.integers(1, 3)))
+        for step in range(min(2, count - 2)):
+            degrees.append((index, octave))
+            index = min(highest, index + max(1, (peak - index) // max(1, 2 - step)))
+        if degrees and degrees[-1] != (index, octave):
+            degrees.append((index, octave))
+    elif count > 2:
+        degrees.append((index, octave))
+
+    # Hedefe doğru kademeli iniş/çıkış (kalan notalar).
+    # NOT: döngü sayaçla sınırlı — adım 0 çıkarsa (aynı perde) sonsuz döngü
+    # olmasın; tekrar eden perde en fazla bir kez art arda gelir.
+    guard_steps = 0
+    while len(degrees) < count - 1 and guard_steps < 32:
+        guard_steps += 1
+        remaining = (count - 1) - len(degrees)
+        gap = (index - target_index) % 7 if maqam.descends else (target_index - index) % 7
+        if maqam.descends:
+            options = [0, -1, -1, -2, -2, -3, 1] if gap >= 2 else [0, -1, 1, -1]
+        else:
+            options = [0, 1, 1, 2, 2, 3, -1] if gap >= 2 else [0, 1, -1, 1]
+        step = int(rng.choice(options))
+        if remaining == 1:
+            delta = target_index - index
+            step = delta if abs(delta) <= 3 else int(np.sign(delta) * 3)
+        new_index, new_octave = index + step, octave
+        while new_index < 0:
+            new_index += 7
+            new_octave -= 1
+        while new_index > 7:
+            new_index -= 7
+            new_octave += 1
+        index, octave = new_index, new_octave
+        # Art arda aynı perde: bir kez tekrar kabul, ikincisinde zorla kaydır
+        if degrees and degrees[-1] == (index, octave):
+            if remaining > 1:
+                index = max(0, min(7, index + (1 if rng.random() < 0.5 else -1)))
+        degrees.append((index, octave))
+
+    # --- son nota: karar (cadence) ---------------------------------------
+    end_octave = base_octave
+    degrees.append((max(0, min(7, target_index)), end_octave))
+
+    # --- en az 3 farklı perde garantisi ----------------------------------
+    unique = {degree for degree, _ in degrees}
+    guard = 0
+    while len(unique) < min(3, len(degrees)) and guard < 24:
+        guard += 1
+        position = int(rng.integers(1, max(1, len(degrees) - 1))) if len(degrees) > 2 else 1
+        degree, octave_value = degrees[position]
+        candidates = [d for d in (degree - 1, degree + 1, degree - 2, degree + 2)
+                      if 0 <= d <= 7]
+        if not candidates:
+            continue
+        degrees[position] = (int(rng.choice(candidates)), octave_value)
+        unique = {degree for degree, _ in degrees}
+
+    # --- süreler: uzun kalışlar + kısa geçişler --------------------------
+    remaining = float(length)
+    total_slots = len(degrees)
+    base_duration = max(0.45, (remaining - 0.10 * total_slots) / max(1, total_slots))
+    for i, (degree, octave_value) in enumerate(degrees):
+        is_last = i == total_slots - 1
+        factor = 1.0
+        if is_last:
+            factor = 1.45                       # karar uzun tutulur
+        elif i == 0:
+            factor = 1.15
+        else:
+            factor = float(rng.uniform(0.75, 1.2))
+        duration = min(remaining, max(0.28, base_duration * factor))
+        if i == total_slots - 1:
+            duration = max(duration, min(remaining, 1.1))
+        notes.append((length - remaining, round(duration, 4),
+                      degree + 7 * octave_value))
+        remaining -= duration + float(rng.uniform(0.02, 0.14))
+        if remaining <= 0.20:
             break
-        dur = min(remaining, float(rng.uniform(0.75, 1.9)))
-        # Cümle sonuna doğru karara iniş / asma kalış
-        if i >= count - 1 or remaining - dur < 0.6:
-            target = int(rng.choice(maqam.cadence)) if maqam.cadence else 0
-            index, octave = target, (mood["octave"] if target > 0 else mood["octave"])
-            dur = min(remaining, float(rng.uniform(1.2, 2.4)))
-        notes.append((length - remaining, dur, index + 8 * (octave + 0)))
-        remaining -= dur + float(rng.uniform(0.02, 0.18))   # nefes/artikülasyon
-        if i < count - 2:
-            index += int(rng.choice(step_choices))
-            while index < 0:
-                index += 7
-                octave -= 1
-            while index > 6:
-                index -= 7
-                octave += 1
     return notes
 
 
@@ -274,7 +372,9 @@ def render_ney(spec: MusicSpec, duration: float, rng: np.random.Generator,
                 continue
             idx = pitch % 7
             octave = pitch // 7
-            freq = _note_freq(base, maqam.cents[idx], octave - 1)
+            # v1.2.0: eski kod burada ``octave - 1`` kullanıyordu → tüm ney bir
+            # oktav pest çalıyor, 90–150 Hz'e düşüyordu.
+            freq = _note_freq(base, maqam.cents[idx], octave)
             local_t = t[i0:i1] - begin
             # yavaş attack, yumuşak release
             attack = min(0.55, note_len * 0.42)
@@ -289,7 +389,8 @@ def render_ney(spec: MusicSpec, duration: float, rng: np.random.Generator,
                 freq *= 1.0 + rng.uniform(-0.004, 0.004)
             # doğal vibrato: 5–6 Hz, süreyle artan derinlik (ney'de tipik)
             vib_rate = rng.uniform(5.0, 6.2)
-            vib_depth = np.linspace(3.0, 11.0, i1 - i0)       # cent
+            # v1.2.0: belirgin vibrato (7→16 cent) — "düz tek nota" hissi kırılır
+            vib_depth = np.linspace(7.0, 16.0, i1 - i0)
             vib = np.sin(2 * math.pi * vib_rate * local_t)
             # frekans modülasyonu: faz integrali
             cents = vib_depth * vib
@@ -297,11 +398,18 @@ def render_ney(spec: MusicSpec, duration: float, rng: np.random.Generator,
                 2 * math.pi * freq * (np.exp(cents * math.log(2) / 1200.0) - 1.0) / sr)
             tone = (np.sin(phase) + 0.20 * np.sin(2 * phase) + 0.08 * np.sin(3 * phase)
                     + 0.03 * np.sin(4 * phase)).astype(np.float32)
-            # ney'in hafif "üfleme" gürültüsü (nota boyunca, attack'ta daha çok)
-            breath = _bandpass_noise(rng, i1 - i0, sr, freq * 1.6, freq * 4.2)
-            breath_env = env * (0.05 + 0.10 * np.exp(-local_t / 0.5))
+            # ney'in hafif "üfleme" gürültüsü (nota boyunca, attack'ta daha çok).
+            # v1.2.0: enerji 1–5 kHz'e taşınıyor (eskiden 1,5 kHz üstü neredeyse
+            # yoktu → boğuk, "tek nota" gibi duyuluyordu).
+            breath = _bandpass_noise(rng, i1 - i0, sr, max(1400.0, freq * 2.6),
+                                     max(5200.0, freq * 7.0))
+            breath_env = env * (0.10 + 0.22 * np.exp(-local_t / 0.45))
             out[i0:i1] += tone * env * rng.uniform(0.16, 0.24)
-            breath_total[i0:i1] += breath * breath_env.astype(np.float32) * 0.5
+            breath_total[i0:i1] += breath * breath_env.astype(np.float32) * 0.75
+            # 1–5 kHz bant dolgusu: yumuşak "hava" katmanı (harmonik zarf)
+            air = (0.16 * np.sin(2 * phase) + 0.11 * np.sin(3 * phase)
+                   + 0.07 * np.sin(4 * phase) + 0.05 * np.sin(5 * phase)).astype(np.float32)
+            out[i0:i1] += air * env * rng.uniform(0.05, 0.09)
 
     # Solo kanalı hafifçe sağa, nefes sola (genişlik)
     stereo = np.stack([out * 0.85 + breath_total, out + breath_total * 0.7], axis=1)
@@ -329,7 +437,8 @@ def render_percussion(spec: MusicSpec, duration: float, rng: np.random.Generator
         if i1 - i0 > 256:
             local = np.arange(i1 - i0, dtype=np.float32) / sr
             # alçak rezonanslı gövde + filtrelenmiş gürültü (deri sesi)
-            body = np.sin(2 * math.pi * rng.uniform(58.0, 74.0) * local) * np.exp(-local / 0.13)
+            # v1.2.0: gövde rezonansı 96–118 Hz (eskiden 58–74 Hz idi → alt bas)
+            body = np.sin(2 * math.pi * rng.uniform(96.0, 118.0) * local) * np.exp(-local / 0.13)
             skin = _bandpass_noise(rng, i1 - i0, sr, 180.0, 900.0) * np.exp(-local / 0.035)
             hit = (0.55 * body + 0.45 * skin).astype(np.float32)
             hit *= min(1.0, (i1 - i0) / 512.0)
@@ -415,16 +524,33 @@ def apply_reverb(x: np.ndarray, sr: int = SAMPLE_RATE, *, mix: float = 0.34,
 # Normalizasyon + ana giriş
 # --------------------------------------------------------------------------- #
 def normalize(audio: np.ndarray, *, target_rms_db: float = TARGET_RMS_DBFS,
-              peak_ceiling_db: float = PEAK_CEILING_DBFS) -> np.ndarray:
-    """RMS'i hedefe çeker, tepeyi tavana sınırlar. Klip/NaN yok."""
+              peak_ceiling_db: float = PEAK_CEILING_DBFS,
+              target_lufs: float = TARGET_LUFS) -> np.ndarray:
+    """Sesi **LUFS** hedefine çeker (≈ −20 LUFS), tepeyi tavana sınırlar.
+
+    v1.2.0: RMS hedefi geniş bantlı sinyalde yanıltıcı (−20 dBFS RMS ≈ −17 LUFS).
+    Artık BS.1770 entegre yüksekliği ölçülüp hedefe çekilir; tepe ≤ −3 dBFS.
+    Klip/NaN yok.
+    """
     data = np.nan_to_num(np.asarray(audio, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     if data.ndim == 1:
         data = np.stack([data, data], axis=1)
     if data.size == 0:
         return data.astype(np.float32)
     rms = float(np.sqrt(np.mean(np.square(data, dtype=np.float64))))
-    if rms > 1e-9:
-        data *= _db_to_gain(target_rms_db) / rms
+    if rms <= 1e-9:
+        return np.clip(data, -1.0, 1.0).astype(np.float32)
+    # 1) kaba RMS ayarı (LUFS ölçümü için yeterli seviye)
+    data = data * (_db_to_gain(target_rms_db) / rms)
+    # 2) LUFS ince ayarı
+    try:
+        from .loudness import integrated_lufs
+
+        current = integrated_lufs(data, SAMPLE_RATE)
+        if current == current and current > -70.0:          # NaN/inf koruması
+            data = (data * _db_to_gain(target_lufs - current)).astype(np.float32)
+    except Exception:                # noqa: BLE001 - ölçüm başarısızsa RMS yeterli
+        pass
     peak = float(np.max(np.abs(data)))
     ceiling = _db_to_gain(peak_ceiling_db)
     if peak > ceiling:
@@ -462,9 +588,10 @@ def generate_music(spec: MusicSpec, duration_sec: float, seed: int | None = None
     #   ~12 dB üstünde, tüm-parça RMS farkı ~9 dB — solo önde, drone yatak.
     mix = DRONE_GAIN * drone + NEY_GAIN * ney + PERC_GAIN * perc
     mix = apply_reverb(mix, sr, mix=0.32)
-    mix = _highpass_fft(mix, sr, 38.0)
+    # v1.2.0: 55 Hz altı bas yok (drone 90–300 Hz'de)
+    mix = _highpass_fft(mix, sr, 60.0)
     mix = normalize(mix)
-    mix = _fade(mix, sr, 0.35, 0.6)
+    mix = _fade(mix, sr, 1.0, 0.6)
     # Süre tam: yuvarlama farkını kırp
     if mix.shape[0] > n:
         mix = mix[:n]

@@ -21,7 +21,7 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[MuslimStudio-Setup-1.1.0.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.1.0.exe)**
+1. **[MuslimStudio-Setup-1.2.0.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.2.0.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
    (`%LOCALAPPDATA%\Programs\MuslimStudio`).
@@ -62,15 +62,17 @@ Sorun mu var? Günlük dosyası: `%APPDATA%\MuslimStudio\logs\app.log`
 | Hareket | Ken Burns (1.00 → 1.07, ease-in-out, çok hafif kayma), fener ışıması, toz parçacıkları, vinyet, film grain |
 | Yazı | Daktilo efekti (harf başına ~0,15 sn fade-in), süs çizgileri, yarı saydam panel, gölge, imleç |
 | Font | Video için gömülü OFL serif: **EB Garamond**, **Cormorant Garamond**; arayüz için **Inter** — Türkçe `İ ı ş ğ ç ö ü â î û` tam destek |
-| Ses | Opsiyonel ambiyans + müzik kanalı (AAC 192k/48 kHz), 1 sn fade-in / 1,5 sn fade-out, ses düzeyi |
-| Müzik | (a) **yerleşik üretici** (offline, telifsiz, 6 makam, sözsüz) <br> (b) **Lyria RealTime** (deneysel, mevcut Gemini anahtarı) <br> (c) kütüphane / kendi dosyanız <br> (d) müzik yok — hepsi video süresine tam oturur |
+| Ses | Opsiyonel ambiyans + müzik + **seslendirme** kanalı (AAC 192k/48 kHz), 1 sn fade-in / 1,5 sn fade-out, ses düzeyi |
+| Müzik | (a) **telifsiz müzik bul** — Openverse (anahtarsız) + Freesound (ücretsiz anahtar), yalnızca CC0/kamu malı/CC BY <br> (b) **yerleşik üretici** (offline, telifsiz, 6 makam, sözsüz) <br> (c) **Lyria RealTime** (deneysel, mevcut Gemini anahtarı) <br> (d) kütüphane / kendi dosyanız <br> (e) müzik yok — hepsi video süresine tam oturur |
+| Seslendirme | **Gemini 3.8 Flash TTS** ile Türkçe anlatım — **yalnızca “Fola”** sesi; sakin/derin belgesel anlatıcı stili, **%35 yankı**, müzikte **−7 dB ducking**; süre otomatik uzar (anlatım + 1,5 sn giriş + 2,5 sn kuyruk). Anahtar/kota yoksa video **müzikle** üretilir ve neden açıkça yazılır |
 | İçerik | `api.alquran.cloud` üzerinden **anahtarsız** Türkçe meal (kutsal metin asla LLM'e üretilmez) |
 | Meta veri | Opsiyonel Gemini ile başlık/açıklama/hashtag ve arka plan prompt varyasyonu |
+| Önizleme | **Sesli video önizleme** (540×960, 24 fps, ultrafast): 17 sn için ~5 sn'de hazır, içerik değişmediyse **önbellekten anında**; oynat/duraklat, sarma, döngü, sesi kapat, 1×/1,5× |
 | Üretim | **Tek Render** düğmesi, ilerleme + iptal, “Klasörde göster”, canlı önizleme, günlük |
 | Proje | JSON kaydet/aç, çıktı klasörü seçimi, her videonun yanına `.txt` |
 | Taslak | Her değişiklik **otomatik** taslak olur (başlık, küçük resim, tarih, özet, “✓ Tamamlandı”); aç / sil / yeniden adlandır / çoğalt |
 | Şablon | Görünümü tek `.mstemplate` dosyasıyla taşı (yazı stili + konum, hareket, müzik, efektler, isteğe bağlı görsel) — **metin değişmez** |
-| Arayüz | Çerçevesiz pencere, solda macOS trafik ışıkları, gömülü **Inter**, tek altın vurgu, 125 %/150 % ölçek uyumlu |
+| Arayüz | Çerçevesiz pencere, solda macOS trafik ışıkları, gömülü **Inter**, tek altın vurgu, 125 %/150 % ölçek uyumlu; **çoklu Gemini anahtarı** (kota dolan soğumaya alınır), **metni otomatik yerleştir**, scrim/panel anahtarları |
 
 ---
 
@@ -188,14 +190,36 @@ iyi olur.
 > Hata, kota (429) veya internet yoksa uygulama **otomatik olarak prosedürel yedeğe**
 > düşer, günlüğe ve ekrana uyarı yazar. Render hiçbir zaman anahtar yüzünden durmaz.
 
-### 4.2 Gemini (yalnızca meta veri — opsiyonel)
+### 4.2 Gemini (meta veri **ve seslendirme** — opsiyonel)
 
 1. [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey) →
    **Create API key** (ücretsiz).
-2. Ayarlar → *Gemini API anahtarı* → **Bağlantıyı test et**.
+2. Ayarlar → *API Anahtarları* → **Ekle** → **Test et** / **Tümünü test et**.
 
-Kullanım alanları: YouTube **başlık / açıklama / hashtag** önerisi ve **arka plan prompt
-varyasyonları**. **Kutsal metin üretmez**; ayetler yalnızca `api.alquran.cloud`'dan gelir.
+Kullanım alanları: YouTube **başlık / açıklama / hashtag** önerisi, **arka plan prompt
+varyasyonları** ve **Türkçe seslendirme** (`gemini-3.8-flash-tts`).
+**Kutsal metin üretmez**; ayetler yalnızca `api.alquran.cloud`'dan gelir.
+
+**Birden fazla anahtar:** listedeki sıra önceliktir; günlük kota dolan anahtar
+otomatik **soğumaya** alınır (durum sütununda görünür) ve sıradaki denenir.
+Anahtarlar arayüzde `AIzaSy…xyz9` biçiminde **maskelenir**; tam değer yalnızca
+`%APPDATA%\MuslimStudio\config.json` içinde tutulur.
+
+**Seslendirme (yeni):** model sabittir (`gemini-3.8-flash-tts`), ses **yalnızca
+“Fola”**dır (genişletilmiş ses kütüphanesinden; bulunamazsa en yakın ses ve uyarı).
+Okunan metin **birebir**dir — ayet/sure numaraları, Arapça yazı ve süsleme
+işaretleri temizlenir; stil istemde değil `speech_metadata.style` alanında verilir.
+Tek istekte en çok 32k çıktı token'ı ≈ 21 dk ses; sınır aşılırsa metin cümle
+sınırlarından bölünüp parçalar birleştirilir.
+
+### 4.3 Freesound (telifsiz müzik araması — opsiyonel)
+
+Telifsiz müzik araması **anahtarsız** Openverse ile çalışır; Freesound katmanı için
+[freesound.org/apiv2/apply](https://freesound.org/apiv2/apply) adresinden ücretsiz
+anahtar alıp Ayarlar → *Freesound anahtarı* alanına girin. Yalnızca **CC0, kamu malı
+(PDM) ve CC BY** lisanslı, **sözsüz** kayıtlar listelenir; NC/ND lisanslar ve vokal
+türü işaretli sonuçlar elenir. CC BY sonuçlarında indirilen dosyanın yanına
+**atıf `.txt`** yazılır ve videonun açıklamasına atıf eklemeniz için uyarı gösterilir.
 
 **Model adı artık sabit değil:** uygulama `models` uç noktasından anahtarınızın
 erişebildiği modelleri listeler, en uygun **kararlı `flash`** modelini otomatik seçer
@@ -209,7 +233,7 @@ ile listeden başka bir model seçebilirsiniz (`config.json` → `gemini_model`)
 Aynı şekilde Cloudflare görsel modeli de Ayarlar'dan değiştirilebilir
 (`cloudflare_model`).
 
-### 4.3 api.alquran.cloud (anahtarsız)
+### 4.4 api.alquran.cloud (anahtarsız)
 
 Sure/ayet diyaloğu sure numarası (1–114), Türkçe meal sürümü ve ayet aralığı seçtirir;
 meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
@@ -220,26 +244,28 @@ meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ●  ●  ●   Muslim Studio                                            v1.1.0    │
+│ ●  ●  ●   Muslim Studio                                            v1.2.0    │
 ├────────────┬──────────────────────────────────────────┬──────────────────────┤
 │  İçerik    │  İnşirah Suresi · 17 sn      ♪ [Önizle]  │  İçerik              │
-│  Görünüm   │            ╭──────────────╮              │  ─────────────       │
-│  Müzik     │            │              │              │  Video metni         │
-│  Taslaklar │            │    9:16      │              │   Başlık  [……]       │
-│  Şablonlar │            │  telefon     │              │   Alt     [……]       │
-│  Ayarlar   │            │  çerçevesi   │              │   Metin   [……]       │
-│            │            │              │              │   Süre    ──●── 17 sn│
+│  Görünüm   │  [ Kare ] [ Video ]                      │  ─────────────       │
+│  Müzik     │            ╭──────────────╮              │  Video metni         │
+│  Seslen…   │            │   ▶  video    │              │   Başlık  [……]       │
+│  Taslaklar │            │    9:16      │              │   Alt     [……]       │
+│  Şablonlar │            │  telefon     │              │   Metin   [……]       │
+│  Ayarlar   │            │  çerçevesi   │              │   Süre    ──●── 17 sn│
 │            │            ╰──────────────╯              │  Sure/ayet getir…    │
-│            │  ┌────────────────────────────────────┐  │  Yayın metni (.txt)  │
-│            │  │        [      Render      ][İptal] │  │  Gemini (opsiyonel)  │
+│            │  ▶ ──────●────── 0:04/0:17 ⟳ 🔊 1×      │  Yayın metni (.txt)  │
+│            │  ┌────────────────────────────────────┐  │  Gemini (opsiyonel)  │
+│            │  │        [      Render      ][İptal] │  │                      │
 │            │  │ ▓▓▓▓▓▓▓▓░░░░░░  %42                │  │                      │
 │            │  └────────────────────────────────────┘  │                      │
 └────────────┴──────────────────────────────────────────┴──────────────────────┘
 ```
 
-Tek ekran, üç sütun. Soldaki kenar çubuğu **6 bölüm**; ortada her zaman
-**9:16 önizleme** (pencere yüksekliğini doldurur); sağda seçili bölümün sade
-ayarları. Nadiren gereken ayarlar **Gelişmiş** açılır grubunun altında.
+Tek ekran, üç sütun. Soldaki kenar çubuğu **7 bölüm**; ortada **9:16 önizleme**
+(pencere yüksekliğini doldurur) — iki sekme: **Kare** (anlık, still) ve
+**Video** (sesli proxy, otomatik oynar); sağda seçili bölümün sade ayarları.
+Nadiren gereken ayarlar **Gelişmiş** açılır grubunun altında.
 
 * **Önizleme**: yazı bloğunu **fareyle sürükleyin**. Merkeze ~8 px yaklaşınca
   ince pembe kılavuz belirir ve blok mıknatıs gibi yapışır (kenar boşlukları için
@@ -249,8 +275,15 @@ ayarları. Nadiren gereken ayarlar **Gelişmiş** açılır grubunun altında.
   (sıcak/parlak bölge eşiği → bağlı bileşenler → yazı paneli hariç → en fazla 8
   nokta). Arka plan değişince yeniden hesaplanır. Hata ayıklama için
   **Görünüm → Gelişmiş → “Noktaları göster”**.
-* **An kaydırıcısı**: karenin videonun %'si (daktilonun herhangi bir anı).
-* **♪ düğmesi**: önizleme sırasında müziği de çalar (video önizlemesi müzikli).
+* **Önizle = video**: **Önizle** düğmesi (ve `Ctrl+P`) **sesli önizleme videosu**
+  üretir: 540×960 (düşük kalitede 360×640), 24 fps, `ultrafast`; 17 sn'lik video
+  bu makinede **~5 sn**'de hazır. Hazır olunca **Video** sekmesi açılır ve video
+  **otomatik oynar**; oynat/duraklat, sarma, döngü, sesi kapat ve 1×/1,5× var.
+  İçerik (metin/arka plan/hareket/ses) değişmediyse **önbellekten anında** açılır
+  (`%APPDATA%\MuslimStudio\cache\preview\`). Qt Multimedia arka ucu yoksa
+  önizleme **sistem oynatıcısıyla** açılır ve nedeni yazılır.
+* **An kaydırıcısı**: **Kare** sekmesindeki karenin videonun %'si.
+* **♪ düğmesi**: müziği ayrıca çalar (müzik bölümünün ön dinlemesi).
 * **Render**: tek düğme. İlerleme çubuğu + **İptal**; bitince **Klasörde göster**.
   Kuyruk, “1/1” okları, çoğalt/sil düğmeleri **yoktur**.
 * Kısayollar: `Ctrl+P` önizle, `Ctrl+R` render, `Ctrl+N` yeni proje,
@@ -258,7 +291,8 @@ ayarları. Nadiren gereken ayarlar **Gelişmiş** açılır grubunun altında.
 
 ### 1 · İçerik
 
-Başlık, alt başlık, metin (her satır ayrı yazılır), süre (15–20 sn),
+Başlık, alt başlık, metin (her satır ayrı yazılır), süre (15–60 sn; seslendirme
+eklendiğinde **otomatik uzar**),
 **Sure/ayet getir…** (anahtarsız api.alquran.cloud; kutsal metin yapay zekâya
 yazdırılmaz), yayın metni (`.txt` için başlık/açıklama/hashtag) ve opsiyonel
 Gemini önerileri.
@@ -272,6 +306,12 @@ Gemini önerileri.
 * Görsel eklemenin üç yolu: **sürükle-bırak**, **Ctrl+V** (panodan) ve
   **Görsel seç…** düğmesi.
 * **Güvenli alan** göstergesi: YouTube Shorts arayüzünün kapatacağı bölgeyi gösterir.
+* **Yazı paneli** (aç/kapat + yoğunluk) ve **karartma (scrim)** anahtarları:
+  parlak arka planda metin okunurluğu.
+* **Metni otomatik yerleştir**: arka planın parlama/detay haritasına bakıp yazı
+  bloğunu ışık noktalarından uzak, güvenli alana koyar (elle sürüklemek de geçerli).
+* Metin panele sığmazsa son satır **“…”** ile kısaltılır ve Görünüm panelinde
+  **kırmızı uyarı** çıkar (sessiz kırpma yok).
 * Hareket (Ken Burns, zoom, kayma, toz), yazı biçimi (font, ağırlık, boyut,
   hizalama, konum ön ayarı) ve “Konumu ortala”.
 * **Gelişmiş**: zoom başlangıcı, yatay kayma, ışıma gücü, noktaları göster,
@@ -279,11 +319,12 @@ Gemini önerileri.
 
 ### 3 · Müzik
 
-Her video için ayrı müzik. Dört mod:
+Her video için ayrı müzik. Beş mod, **bu sırayla**:
 
 | Mod | Ne yapar | Not |
 |---|---|---|
-| **Yerleşik üretici** (varsayılan) | NumPy ile sentez: ney benzeri solo + drone (karar & beşli) + hafif def/bendir + uzun yumuşak yankı | **İnternetsiz**, telifsiz; 6 makam, karar seçilebilir, seed ile tekrarlanabilir |
+| **Telifsiz müzik bul** | Openverse (anahtarsız) + Freesound (ücretsiz anahtar) araması; sonuç **Dinle** ile ön dinlenir, **Kullan** ile kütüphaneye indirilir | Yalnızca **CC0 / kamu malı / CC BY** ve **sözsüz** kayıtlar; NC/ND elenir. CC BY'da atıf `.txt` yazılır |  
+| **Yerleşik üretici** | NumPy ile sentez: ney benzeri solo + drone (karar & beşli) + hafif def/bendir + uzun yumuşak yankı | **İnternetsiz**, telifsiz; 6 makam, karar seçilebilir, seed ile tekrarlanabilir. Çıkış **−20 LUFS**, tepe ≤ −3 dBFS |
 | **Lyria RealTime** | Google'ın gerçek zamanlı müzik modeli; ağırlıklı prompt ile üretir | **Deneysel**; mevcut Gemini anahtarını kullanır, ek anahtar/ücret gerekmez; erişim yoksa otomatik yerleşik üreticiye düşer |
 | **Kütüphane / kendi dosyanız** | `%APPDATA%\MuslimStudio\music\` altındaki müzikler (mp3, wav, ogg, m4a) | Kütüphaneye kopyalanır, kırpılır/döngüye alınır |
 | **Müzik yok** | Sessiz video | — |
@@ -300,8 +341,11 @@ Her video için ayrı müzik. Dört mod:
   * **Drone** — karar + beşli (701,9 cent) + oktav, yavaş nefes alan harmonik pad;
     parça içinde **ara sıra beşliye kayar ve karara döner** (kısa videolarda yok).
   * **Def/bendir** — isteğe bağlı, tempo ile ~50–60 BPM.
-  * **Seviye dengesi**: ney, drone'un **~12 dB üstünde**; mix RMS'i ≈ −20 dBFS
-    (yazıyı ve atmosferi bastırmaz).
+  * **Seviye dengesi**: ney, drone'un **~12 dB üstünde**; çıkış **−20 LUFS**
+    (BS.1770, gerçek tepe ≤ −3 dBTP) — yazıyı ve atmosferi bastırmaz.
+  * **Denge ölçümü** (3 tohum × 3 duygu ortalaması): enerjinin **%0'ı 20–55 Hz**de,
+    **%5'i 90–300 Hz**de, **%35–40'ı 1,5–5 kHz**de; sessizlik oranı **%6–12**
+    (nefes cümleleri duyulur), **≥8 farklı perde**, perde aralığı **≥8 yarım ton**.
 * **Ön dinleme**: **▶ Oynat / ❚❚ Durdur**, geçen süre ve ilerleme çubuğu (oynatıcı
   Qt Multimedia; yoksa `winsound` yedeği). Ses aygıtı/oynatıcı yoksa
   **“Ses çalınamadı: neden”** açıkça yazılır — sessiz başarısızlık olmaz.
@@ -317,6 +361,29 @@ Her video için ayrı müzik. Dört mod:
 
 > Lyria isteğe bağlıdır: `pip install google-genai`. Kurulmazsa uygulama sorunsuz
 > çalışır, yalnızca yerleşik üretici görünür.
+
+### 4 · Seslendirme
+
+Türkçe anlatım, **`gemini-3.8-flash-tts`** ile — başka TTS servisi, yerel TTS ya da
+yedek seslendirici **yoktur** (tek istisna: model kapalıysa video **müzikle**
+üretilir, nedeni yazılır).
+
+| Ayar | Varsayılan | Not |
+|---|---|---|
+| Ses | **Fola** | Sabit; “Sesleri getir” `GET /v1beta/voices` listesinden doğrular, yoksa en yakın ses + uyarı |
+| Stil | sakin, huşu dolu, yavaş, derin, sıcak belgesel anlatıcı | Metin **birebir** okunur; stil `speech_metadata.style` alanında verilir (uzun istem sesi bozar) |
+| Yankı | **%35** | Sentetik oda yankısı (RT60 ≈ 2,1 sn) + 220 ms gecikme; yalnızca anlatıma |
+| Giriş / kuyruk | **1,5 / 2,5 sn** | Video süresi = anlatım + bu paylar (kilitlenebilir) |
+| Ducking | **−7 dB** | Müzik, konuşma sırasında yumuşakça alçalır (300 ms rampa, 800 ms bırakma) |
+
+* **Yalnızca Türkçe** metin okunur: ayet/sure numaraları (`5.`, `94:5 -`), parantezli
+  numaralar `(94. Sure)`, Arapça/Hintçe yazı ve süsleme işaretleri temizlenir.
+* Tek istek sınırı 32k çıktı token'ı (≈ 21 dk); aşılırsa metin **cümle sınırından**
+  parçalanır, parçalar **tek WAV** olarak birleştirilir (dikiş duyulmaz).
+* Yanıt **tam WAV** gelir (44 baytlık RIFF başlığı); yeniden sarmalanmaz.
+* Final karışım: **≈ −14 LUFS / −1,5 dBTP** (FFmpeg `loudnorm`, iki geçiş).
+* Üretilen anlatımlar `%APPDATA%\MuslimStudio\narration\` altında önbelleğe alınır
+  (metin + ses + stil anahtarı), aynı metin ikinci kez üretilmez.
 
 ---
 
@@ -400,7 +467,7 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.1.0`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.2.0`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
@@ -415,9 +482,9 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM muslim_studio/__init__.py içinde APP_VERSION = "1.1.0"
-git tag v1.1.0
-git push origin v1.1.0
+REM muslim_studio/__init__.py içinde APP_VERSION = "1.2.0"
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
@@ -438,10 +505,10 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.1.0 installer\MuslimStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.2.0 installer\MuslimStudio.iss
 ```
 
-Çıktı: `installer\out\MuslimStudio-Setup-1.1.0.exe`
+Çıktı: `installer\out\MuslimStudio-Setup-1.2.0.exe`
 
 Kurulum betiği (`installer/MuslimStudio.iss`) özellikleri: yönetici izni gerekmez
 (`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\MuslimStudio`,
@@ -478,6 +545,13 @@ muslim_studio/
 │   ├── music_library.py   # müzik kütüphanesi + WAV yazımı
 │   ├── music_audio.py     # fade / süreye uydurma / döngü dikişi
 │   ├── light_points.py    # otomatik fener/ışık noktası bulucu (eşik + bileşen)
+│   ├── placement.py       # metni ışıklardan uzak/güvenli alana otomatik koyma
+│   ├── loudness.py        # BS.1770-4 LUFS / gerçek tepe / bant & sessizlik oranı
+│   ├── pitch.py           # YIN perde izleme (müzik kalite ölçümleri)
+│   ├── mix.py             # anlatım + müzik: yankı, ducking, loudnorm
+│   ├── narration_audio.py # anlatım WAV okuma/yerleştirme yardımcıları
+│   ├── preview_video.py   # sesli video proxy'si + içerik imzalı önbellek
+│   ├── text_wrap.py       # dengeli satır sarma yardımcıları
 │   ├── drafts.py          # otomatik taslaklar (index + proje + küçük resim)
 │   └── templates.py       # .mstemplate dışa/içe aktarma (metin değişmez)
 ├── backgrounds/
@@ -487,13 +561,18 @@ muslim_studio/
 │   ├── cloudflare.py      # Workers AI (FLUX schnell) istemcisi
 │   ├── quran.py           # api.alquran.cloud Türkçe meal
 │   ├── gemini.py          # model keşfi + meta veri / prompt varyasyonu
+│   ├── gemini_tts.py      # Gemini 3.8 Flash TTS (tek WAV yanıtı, parçalı birleştirme)
+│   ├── narration_model.py # NarrationSpec + Türkçe metin temizleme
+│   ├── keys.py            # çoklu Gemini anahtarı: sıra, maskeleme, kota soğuması
+│   ├── music_search.py    # Openverse + Freesound (lisans filtresi, indirme, atıf)
 │   └── lyria.py           # Lyria RealTime (deneysel, opsiyonel SDK)
 └── ui/
     ├── theme.py           # Apple tarzı koyu tema (Inter, tek altın vurgu)
     ├── frameless.py       # çerçevesiz pencere + trafik ışıkları (kapat/küçült/büyüt)
-    ├── sidebar.py         # 6 bölümlü kenar çubuğu
-    ├── panels.py          # İçerik / Görünüm / Müzik / Taslaklar / Şablonlar / Ayarlar
+    ├── sidebar.py         # 7 bölümlü kenar çubuğu
+    ├── panels.py          # İçerik / Görünüm / Müzik / Seslendirme / Taslaklar / Şablonlar / Ayarlar
     ├── preview.py         # 9:16 telefon çerçevesi + yazı sürükleme/mıknatıs
+    ├── video_player.py    # sesli video önizleme oynatıcısı (Qt Multimedia + yedek)
     ├── audio_player.py    # Qt Multimedia + winsound yedeği (neden çalınamadı?)
     ├── player_widget.py   # oynat/durdur + süre + ilerleme (ortak bileşen)
     ├── workers.py         # QThread: RenderWorker, FunctionWorker
@@ -551,7 +630,7 @@ v1.1.0'da eklenen testler:
   çıkarılması, yabancı dosyanın reddedilmesi, uzantının kendiliğinden eklenmesi.
 * **Arayüz** (`tests/test_ui.py`, başsız/offscreen): 9:16 ve yüksekliği doldurma,
   sürüklemede merkez mıknatısı + kılavuz, çerçeve içinde kalma, **sürüklenen
-  konumun render düzeniyle aynı olması**, 6 bölüm ve **kuyruk düğmesi olmaması**,
+  konumun render düzeniyle aynı olması**, **7 bölüm** ve **kuyruk düğmesi olmaması**,
   metin değişince taslak oluşması.
 * **Müzik**: ney ve drone'un ayrı katman olması, ney'in drone'un ~12 dB üstünde
   olması, ≥5 perde + oktav aralığı, cümleler arası nefes boşlukları,
@@ -561,6 +640,30 @@ v1.1.0'da eklenen testler:
   hız sınırında “23 sn sonra” ipucuyla hemen hata.
 * **Paket**: `tools/verify_bundle.py` Qt Multimedia + Inter fontunu da denetler
   (eksikse CI kırmızı; “Ön dinle” sessiz kalmasın).
+
+v1.2.0'da eklenen testler (`tests/test_v120.py`, **ağ kullanmaz** — sahte oturumlar):
+
+* **Ses yüksekliği** (`loudness`): BS.1770 K-ağırlık eğrisi referansla ±0,2 dB
+  (1 kHz +0,65 dB, 3 kHz +3,75 dB, 100 Hz −1,2 dB), stereo −20 dBFS sinüs → **−20
+  LUFS**, tek kanal → −23 LUFS, normalize hedefi ve gerçek tepe tavanı, sessiz
+  girdide güvenli davranış, bant oranı ve sessizlik oranı.
+* **Perde** (`pitch`): YIN 150/300/440/587 Hz'de **%2 hata içinde**; iki notalı
+  sinyalde ≥8 yarım ton aralık, medyan perde, MIDI dönüşümü.
+* **Telifsiz müzik** (`music_search`): NC/ND **elenir**, vokal türü elenir,
+  CC0/PDM/CC BY etiketleri ve **atıf zorunluluğu**, sahte oturumla arama,
+  40 MB üstü indirmenin **iptal + kısmi dosya silme**, CC BY atıf `.txt`.
+* **Seslendirme modeli**: `narration_text` metindeki ayet/sure numaralarını
+  temizler, `clean_for_speech("94:5 - Sabret") == "Sabret"`, süre = anlatım +
+  1,5 + 2,5 sn, daktilo oranları.
+* **Karışım** (`mix`): anlatım + müzik dosyasında **ducking** (konuşma bölgesi
+  müzik-only bölgeden belirgin yüksek), anlatımsız müzik korunur, `build_render_mix`
+  gerçek WAV üretir ve seslendirme yoksa **eski (sessiz) davranış** korunur.
+* **Önizleme proxy'si** (`preview_video`): içerik imzası **kararlı** ve metin
+  değişince değişir; proxy gerçekten **360×640 + AAC ses** üretir, süre doğru;
+  aynı içerikte **önbellekten** döner; önbellek budama en yeni N dosyayı tutar.
+* **Anahtarlar** (`keys`): çoklu anahtar gidiş-dönüşü, **maskeleme**, sıralama
+  (yukarı/aşağı), kota → **soğuma** ve sıradaki anahtara geçiş, tek anahtarlı eski
+  ayarın **taşınması**.
 
 ---
 

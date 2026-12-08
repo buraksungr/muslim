@@ -10,6 +10,6 @@ Tamamen ücretsiz araçlarla çalışır:
 """
 
 APP_NAME = "Muslim Studio"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 __all__ = ["APP_NAME", "APP_VERSION"]

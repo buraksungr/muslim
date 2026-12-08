@@ -27,7 +27,7 @@ from PySide6.QtGui import QAction, QGuiApplication, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, APP_VERSION
@@ -38,10 +38,11 @@ from ..core.models import Project, VideoSpec, default_project
 from ..core.renderer import preview_frame
 from .dialogs import AboutDialog, QuranDialog, SettingsDialog
 from .frameless import FramelessWindow, TitleBar
-from .panels import (ContentPanel, DraftsPanel, LookPanel, MusicPanel, SettingsPanel,
-                     TemplatesPanel, button)
+from .panels import (ContentPanel, DraftsPanel, LookPanel, MusicPanel,
+                     NarrationPanel, SettingsPanel, TemplatesPanel, button)
 from .player_widget import PlayerWidget
 from .preview import VideoPreview
+from .video_player import VideoPreviewPlayer, qt_multimedia_available
 from .sidebar import Sidebar
 from .workers import FunctionWorker, RenderWorker
 
@@ -136,7 +137,8 @@ class MainWindow(FramelessWindow):
         self.btn_music.setMinimumWidth(44)      # 150% ölçekte metin kesilmesin
         self.btn_music.setCursor(Qt.PointingHandCursor)
         header.addWidget(self.btn_music)
-        self.btn_preview = button("Önizle", tooltip="Şu anki kareyi yenile (Ctrl+P)")
+        self.btn_preview = button("Önizle", accent=True,
+                                  tooltip="Önizleme videosunu hazırla ve oynat (Ctrl+P)")
         header.addWidget(self.btn_preview)
         self.ratio_slider = QSlider(Qt.Horizontal)
         self.ratio_slider.setRange(0, 100)
@@ -149,8 +151,15 @@ class MainWindow(FramelessWindow):
         header.addWidget(self.ratio_label)
         center_layout.addLayout(header)
 
+        # Kare ↔ Video: "Önizle" proxy videosu üretir (sesli), Kare anlık still
+        self.center_tabs = QTabWidget()
+        self.center_tabs.setDocumentMode(True)
         self.preview = VideoPreview()
-        center_layout.addWidget(self.preview, 1)
+        self.center_tabs.addTab(self.preview, "Kare")
+        self.video_player = VideoPreviewPlayer()
+        self.center_tabs.addTab(self.video_player, "Video")
+        self.center_layout = center_layout
+        center_layout.addWidget(self.center_tabs, 1)
 
         # --- alt eylem çubuğu ---
         actions = QFrame()
@@ -208,6 +217,7 @@ class MainWindow(FramelessWindow):
         self.content_panel = ContentPanel()
         self.look_panel = LookPanel()
         self.music_panel = MusicPanel()
+        self.narration_panel = NarrationPanel()
         self.drafts_panel = DraftsPanel()
         self.templates_panel = TemplatesPanel()
         self.settings_panel = SettingsPanel()
@@ -218,6 +228,7 @@ class MainWindow(FramelessWindow):
             "content": self.content_panel,
             "look": self.look_panel,
             "music": self.music_panel,
+            "narration": self.narration_panel,
             "drafts": self.drafts_panel,
             "templates": self.templates_panel,
             "settings": self.settings_panel,
@@ -253,9 +264,19 @@ class MainWindow(FramelessWindow):
         look.safe_area_check.toggled.connect(self.preview.set_show_safe_area)
         look.safe_area_check.toggled.connect(self._on_edited)
         look.preset_combo.currentIndexChanged.connect(self._refresh_preview_soon)
+        look.request_auto_place.connect(self._auto_place_text)
+
+        narration = self.narration_panel
+        narration.changed.connect(self._on_edited)
+        narration.request_preview.connect(self._narration_preview)
+        narration.request_regenerate.connect(self._narration_regenerate)
+        narration.request_voices.connect(self._narration_fetch_voices)
 
         music = self.music_panel
         music.request_generate.connect(self._generate_music)
+        music.request_music_search.connect(self._search_free_music)
+        music.request_music_preview.connect(self._preview_free_music)
+        music.request_music_use.connect(self._use_free_music)
         music.request_ai_generate.connect(self._generate_ai_music)
         music.request_import.connect(self._import_music_file)
         music.request_delete.connect(self._delete_music_track)
@@ -370,6 +391,7 @@ class MainWindow(FramelessWindow):
             self._detect_points(notify=False)          # otomatik fener noktaları
             self.preview.set_glow_points(self.spec.background.glow_points)
             self.preview.set_show_safe_area(self.spec.text.safe_area)
+            self.narration_panel.load(self.project, 0)
             self._update_panel_geometry()
             self._refresh_header()
         finally:
@@ -383,6 +405,7 @@ class MainWindow(FramelessWindow):
         self.content_panel.collect(spec)
         self.look_panel.collect(spec)
         self.music_panel.collect(spec)
+        self.narration_panel.collect(spec)
         spec.validate()
         return spec
 
@@ -539,6 +562,11 @@ class MainWindow(FramelessWindow):
 
     # --------------------------------------------------------- önizleme
     def _render_preview_async(self) -> None:
+        """Önizleme: **kare** (Kare sekmesi) + **video proxy** (Video sekmesi).
+
+        Kullanıcı isteği: "Önizle" video hazırlar, sesli oynatır. Kare hızlı geri
+        bildirim için paralel üretilir (aynı işçide).
+        """
         if self._preview_worker is not None and self._preview_worker.isRunning():
             return
         if self.render_worker is not None and self.render_worker.isRunning():
@@ -549,19 +577,75 @@ class MainWindow(FramelessWindow):
                                  PREVIEW_SIZES["medium"])
         ratio = self.ratio_slider.value() / 100.0
         fast = self.settings.get("preview_quality", "medium") != "high"
+        quality = self.settings.get("preview_quality", "medium")
+        proxy_size = "fast" if quality == "low" else "standard"
+        settings_snapshot = dict(self.settings)
         self.btn_preview.setEnabled(False)
         self._set_status("Önizleme hazırlanıyor…")
+        self.video_player.status.setText("Önizleme hazırlanıyor…")
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
 
-        def job(_ctx):
-            return preview_frame(spec, ratio, size=size, fast=fast)
+        def job(ctx):
+            from ..core.preview_video import build_proxy
+            from ..core.renderer import build_render_mix, resolve_music
+
+            still = preview_frame(spec, ratio, size=size, fast=fast)
+            # Müzik hazırlığı: yerleşik üretim de önizlemede duyulmalı
+            try:
+                music_path, _source = resolve_music(spec, ctx)
+                if music_path and not Path(spec.music.path or "").is_file():
+                    spec.music.path = music_path
+            except Exception:                     # noqa: BLE001 - sessiz önizleme de olur
+                pass
+            ctx.progress(6.0, "Ses karışımı…", force=True)
+            mix_path = ""
+            try:
+                mix_path, warns = build_render_mix(spec, ctx)
+            except Exception:                     # noqa: BLE001 - sessiz proxy de olur
+                mix_path, warns = "", []
+            ctx.progress(10.0, "Video önizlemesi kodlanıyor…", force=True)
+            proxy = build_proxy(spec, size_name=proxy_size, mix_path=mix_path,
+                                ctx=ctx, settings=settings_snapshot)
+            return still, proxy, warns
 
         worker = FunctionWorker(job, parent=self)
-        worker.finished_ok.connect(self._on_preview_ready)
+        worker.finished_ok.connect(self._on_preview_bundle_ready)
         worker.failed.connect(self._on_preview_failed)
         worker.finished.connect(lambda: self.btn_preview.setEnabled(True))
+        worker.progress.connect(self._on_preview_progress)
         self._preview_worker = worker
         self._workers.append(worker)
         worker.start()
+
+    def _on_preview_progress(self, value: float, message: str = "") -> None:
+        self.progress.setValue(int(max(0.0, min(100.0, value)) * 10))
+        if message:
+            self._set_status(message)
+
+    def _on_preview_bundle_ready(self, bundle) -> None:
+        """(kare, proxy, uyarılar) → Kare sekmesi + Video sekmesi (otomatik oynat)."""
+        still, proxy, warnings = bundle if len(bundle) == 3 else (bundle, None, [])
+        self._on_preview_ready(still)
+        if proxy is None:
+            return
+        if getattr(proxy, "from_cache", False):
+            note = f"Önizleme önbellekten açıldı ({proxy.elapsed:.1f} sn)"
+        else:
+            note = (f"Önizleme {proxy.elapsed:.1f} sn'de hazır · "
+                    f"{proxy.width}×{proxy.height} · {proxy.fps} fps")
+        self._set_status(note)
+        self.video_player.status.setText(note)
+        self.progress.setVisible(False)
+        self.progress.setValue(1000)
+        # Otomatik oynat (Video sekmesine geç)
+        self.center_tabs.setCurrentWidget(self.video_player)
+        ok = self.video_player.load(proxy.path, autoplay=True, duration=proxy.duration)
+        self._last_proxy = proxy
+        if not ok:
+            self._set_status(note + " · uygulama içi oynatıcı yok")
+        if warnings:
+            self._set_status(note + " · " + " ".join(str(w) for w in warnings[:2]))
 
     def _toggle_preview_music(self, on: bool) -> None:
         """Önizleme sırasında müziği çal/durdur (video önizlemesi müzikle)."""
@@ -608,6 +692,13 @@ class MainWindow(FramelessWindow):
                                         rect[2] / spec.width, rect[3] / spec.height))
             else:
                 self.preview.set_panel(None)
+            # Taşma uyarısı: gövde panele sığmadıysa "…" ile kısaltıldı
+            if getattr(layout, "body_overflow", False):
+                self.look_panel.set_overflow_warning(
+                    "Metin seçili panel yüksekliğine sığmadı; son satır “…” ile "
+                    "kısaltıldı. Metni kısaltın, punto küçültün veya süreyi artırın.")
+            else:
+                self.look_panel.set_overflow_warning("")
         except Exception:                        # noqa: BLE001
             self.preview.set_panel(None)
 
@@ -1026,6 +1117,279 @@ class MainWindow(FramelessWindow):
             subprocess.Popen(["explorer", "/select,", str(self._last_video)])
         else:
             self._open_path(self._last_video.parent)
+
+    # ------------------------------------------------- metin otomatik yerleşim
+    def _auto_place_text(self) -> None:
+        """Metni ışık noktalarından uzak, güvenli alana otomatik yerleştirir.
+
+        Arka planın parlama/detay haritası üzerinden ``core.placement`` skoru
+        kullanılır; sonuç sürükleme ile aynı normalize (0–1) koordinatlara yazılır.
+        """
+        from ..core.placement import suggest_offsets
+        from ..core.runner import JobContext
+        from ..core.renderer import resolve_background
+
+        self._collect_spec()
+        spec = self.spec.copy()
+        ctx = JobContext()
+        self._set_status("Metin yerleşimi hesaplanıyor…")
+
+        def job(_ctx):
+            prepared = resolve_background(spec.background, self.settings, ctx, 540, 960)
+            image = prepared.image
+            if image is None:
+                from ..backgrounds import procedural
+
+                image, _points = procedural.render(spec.background.procedural_preset,
+                                                   540, 960, spec.background.seed)
+            cx, cy = suggest_offsets(image)
+            return cx, cy
+
+        def ok(pair) -> None:
+            cx, cy = pair
+            self.spec.text.offset_x = float(cx)
+            self.spec.text.offset_y = float(cy)
+            self._update_panel_geometry()
+            self.dirty = True
+            self._refresh_header()
+            self._preview_timer.start()
+            self._autosave_timer.start()
+            self._set_status(f"Metin otomatik yerleştirildi (%{cx * 100:.0f}, %{cy * 100:.0f}).")
+
+        def failed(message: str) -> None:
+            self._set_status("Otomatik yerleşim: " + message.splitlines()[0])
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(ok)
+        worker.failed.connect(failed)
+        self._workers.append(worker)
+        worker.start()
+
+    # ========================================================== seslendirme
+    def _narration_panel_state(self):
+        """Paneldeki ayarları spec'e yazar; anahtar kontrolü için değer döner."""
+        self._collect_spec()
+        narration = self.spec.narration
+        narration.voice = "Fola"
+        return narration
+
+    def _narration_text(self) -> str:
+        from ..services.narration_model import narration_text
+
+        spec = self.spec
+        return narration_text(spec.text.title, spec.text.subtitle, spec.text.body)
+
+    def _narration_generate(self, force: bool = False) -> None:
+        """Anlatımı Gemini TTS ile üretir (önizleme veya render öncesi)."""
+        from ..services import gemini_tts
+        from ..services.gemini import GeminiError, GeminiQuotaError
+        from ..services.keys import ApiKey, load_keys
+
+        narration = self._narration_panel_state()
+        if not narration.enabled:
+            self._set_status("Seslendirme kapalı.")
+            self.narration_panel.set_status("Seslendirme kapalı.", error=False)
+            return
+        text = self._narration_text()
+        if not text.strip():
+            self.narration_panel.set_status("Okunacak metin boş.", error=True)
+            return
+        keys = load_keys(self.settings)
+        key = keys[0].key if keys else ""
+        if not key:
+            self.narration_panel.set_status(
+                "Gemini API anahtarı yok. Ayarlar → API Anahtarları.", error=True)
+            _error_box(self, "Gemini anahtarı yok",
+                       "Seslendirme için ücretsiz Gemini API anahtarı gerekli.",
+                       "Ayarlar → API Anahtarları → Gemini anahtarları")
+            return
+
+        self.narration_panel.set_status("Ses üretiliyor…")
+        self._set_status("Seslendirme üretiliyor…")
+        take = f"narr-{self.spec.id[:6]}-{abs(hash((text, narration.style))) % 10**6}"
+
+        def job(ctx):
+            ctx.progress(2.0, "Metin çözümleniyor…", force=True)
+            result = gemini_tts.synthesize(
+                text,
+                api_key=key,
+                voice=narration.voice or "Fola",
+                style=narration.style,
+                settings=self.settings,
+                take_id=take,
+            )
+            return result
+
+        def ok(result) -> None:
+            self.spec.narration.path = str(result.wav_path)
+            self.spec.narration.duration = float(result.duration)
+            self.spec.narration.spoken_text = text
+            self.narration_panel.text_preview.setPlainText(text)
+            # Süre = anlatım + giriş + kuyruk (kilitli değilse)
+            if not self.spec.narration.duration_locked:
+                new_duration = min(60.0, max(3.0, result.duration
+                                             + self.spec.narration.lead_in
+                                             + self.spec.narration.tail))
+                if abs(new_duration - self.spec.duration) > 0.1:
+                    self.spec.duration = new_duration
+                    slider = self.content_panel.duration_slider
+                    slider.blockSignals(True)
+                    slider.setValue(int(round(new_duration)))
+                    slider.blockSignals(False)
+                    self.content_panel.duration_label.setText(f"{new_duration:.0f} sn")
+            self.dirty = True
+            self._refresh_header()
+            self.narration_panel.set_status(
+                f"Hazır · {result.duration:.1f} sn · {result.label()} · "
+                f"{result.characters} karakter")
+            self._set_status("Seslendirme hazır.")
+            self._autosave_timer.start()
+            self._preview_timer.start()
+
+        def failed(message: str) -> None:
+            first = message.splitlines()[0] if message else "bilinmeyen hata"
+            self.narration_panel.set_status("Üretilemedi: " + first, error=True)
+            self._set_status("Seslendirme: " + first)
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(ok)
+        worker.failed.connect(failed)
+        worker.progress.connect(lambda v, m="": self.narration_panel.set_status(m or "Ses üretiliyor…"))
+        self._workers.append(worker)
+        worker.start()
+
+    def _narration_preview(self) -> None:
+        self._narration_generate()
+
+    def _narration_regenerate(self) -> None:
+        self._narration_generate(force=True)
+
+    def _narration_fetch_voices(self) -> None:
+        """GET /v1beta/voices — “Fola” aranır; bulunamazsa uyarı."""
+        from ..services import narration_model
+        from ..services.keys import load_keys
+
+        keys = load_keys(self.settings)
+        key = keys[0].key if keys else ""
+        if not key:
+            self.narration_panel.set_voice_warning("Ses listesi için Gemini anahtarı gerekli.")
+            return
+        self.narration_panel.set_voice_warning("")
+        self.narration_panel.btn_voices.setEnabled(False)
+
+        def job(_ctx):
+            return narration_model.list_voices(key, language_code="tr-TR")
+
+        def ok(voices) -> None:
+            names = [v.name for v in voices]
+            found = next((n for n in names if n.lower() == "fola"), "")
+            chosen = found or narration_model.resolve_voice(names, preferred="Fola")
+            self.spec.narration.voice = chosen or "Fola"
+            label = self.spec.narration.voice
+            if not found:
+                self.narration_panel.set_voice_warning(
+                    "“Fola” listede yok; en yakın ses kullanılacak: " + (chosen or "—"))
+            self.narration_panel.voice_label.setText(label + f"  ({len(names)} ses bulundu)")
+            self.narration_panel.set_status("Ses listesi güncellendi.")
+
+        def failed(message: str) -> None:
+            self.narration_panel.set_voice_warning(
+                "Ses listesi alınamadı: " + (message.splitlines()[0] if message else "?"))
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(ok)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: self.narration_panel.btn_voices.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
+
+    # ==================================================== telifsiz müzik arama
+    def _search_free_music(self) -> None:
+        from ..services.music_search import MusicSearchError, search_all
+
+        self.music_panel.btn_search_music.setEnabled(False)
+        self._set_status("Telifsiz müzik aranıyor…")
+        key = self.settings.get("freesound_api_key", "")
+
+        def job(ctx):
+            ctx.progress(1.0, "Aranıyor…", force=True)
+            return search_all(freesound_key=key)
+
+        def ok(payload) -> None:
+            results, warnings = payload
+            self.music_panel.set_search_results(results)
+            if results:
+                self._set_status(f"{len(results)} telifsiz parça bulundu.")
+            else:
+                self._set_status("Sonuç yok — ağ bağlantısını kontrol edin.")
+            if warnings:
+                self._log("Müzik arama uyarıları: " + "; ".join(warnings))
+
+        def failed(message: str) -> None:
+            self._set_status("Müzik araması: " + message.splitlines()[0])
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(ok)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: self.music_panel.btn_search_music.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
+
+    def _preview_free_music(self) -> None:
+        result = self.music_panel.selected_search_result()
+        if result is None:
+            self._set_status("Önce listeden bir parça seçin.")
+            return
+        self.player.load_url(result.audio_url)
+
+    def _use_free_music(self) -> None:
+        """Seçili sonucu indirir, kütüphaneye ekler ve projeye müzik yapar."""
+        from ..services.music_search import download, write_attribution
+        from ..core.music_library import music_dir
+
+        result = self.music_panel.selected_search_result()
+        if result is None:
+            self._set_status("Önce listeden bir parça seçin.")
+            return
+        self.music_panel.btn_use_result.setEnabled(False)
+        self._set_status("Parça indiriliyor…")
+
+        def job(ctx):
+            path = download(result, music_dir() / "telifsiz")
+            note = write_attribution(result, path)
+            return path, note
+
+        def ok(payload) -> None:
+            path, note = payload
+            spec = self.spec
+            spec.music.mode = "search"
+            spec.music.path = str(path)
+            spec.music.title = result.title
+            spec.music.volume = max(0.1, spec.music.volume)
+            spec.music.fade_in = 1.5
+            spec.music.fade_out = 2.5
+            self.music_panel.mode_combo.setCurrentIndex(
+                max(0, self.music_panel.mode_combo.findData("search")))
+            self._refresh_library()
+            self._on_edited()
+            self._set_status(f"Telifsiz parça kullanılıyor: {result.title}"
+                             + (" · atıf dosyası yazıldı" if note else ""))
+            if result.requires_attribution:
+                _error_box(self, "Atıf gerekli (CC BY)",
+                           "Bu parça CC BY lisanslı: videonun açıklamasına atıf ekleyin.",
+                           f"{result.title} — {result.creator} ({result.source})\n"
+                           f"{result.page_url}\n"
+                           + (f"Atıf dosyası: {note}" if note else ""))
+
+        def failed(message: str) -> None:
+            self._set_status("İndirme başarısız: " + message.splitlines()[0])
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(ok)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: self.music_panel.btn_use_result.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
 
     # ============================================================ diyaloglar
     def _open_settings(self) -> None:
