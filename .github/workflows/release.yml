@@ -118,35 +118,7 @@ jobs:
 
       - name: "Smoke test: ShortsStudio.exe --selftest (0 ile bitmeli)"
         shell: pwsh
-        run: |
-          $exe = "dist\${env:APP_NAME}\${env:APP_NAME}.exe"
-          # console=False exe: konsol çıktısına güvenmek yerine --log ile dosyaya yazdır
-          & $exe --selftest --with-gui --log selftest-exe.log
-          $code = $LASTEXITCODE
-          Write-Host "EXIT_CODE=$code"
-          $log = ""
-          if (Test-Path selftest-exe.log) {
-            $log = Get-Content selftest-exe.log -Raw -Encoding utf8
-            Get-Content selftest-exe.log -Encoding utf8
-          } else {
-            Write-Host "selftest-exe.log OLUSMADI"
-            # exe hic baslamamis olabilir: Qt/FFmpeg eksikligi vb.
-            Get-ChildItem "dist\${env:APP_NAME}" | Select-Object Name, Length | Format-Table
-          }
-          $problems = @()
-          if ($code -ne 0) { $problems += "cikis kodu $code" }
-          if (-not (Test-Path selftest-exe.log)) { $problems += "log dosyasi yok" }
-          if ($log -notmatch "SELFTEST_RESULT=PASS") { $problems += "PASS isareti yok" }
-          if ($problems) {
-            $snippet = ($log -split "`r?`n") | Where-Object { $_ -match "[Xx]|HATA|EKSIK|Error|Traceback|\\u" } |
-                       Select-Object -First 25
-            if (-not $snippet) { $snippet = ($log -split "`r?`n") | Select-Object -Last 25 }
-            $msg = ("Cikis=$code; " + ($problems -join ", ") + "%0A" + ($snippet -join "%0A"))
-            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")
-            if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
-            Write-Host "::error title=Exe-smoke-test::$msg"
-            throw "Smoke test başarısız: $($problems -join ', ')"
-          }
+        run: pwsh -NoProfile -File tools/smoke_test_exe.ps1 -DistDir "dist\${env:APP_NAME}"
 
       - name: dist\ShortsStudio klasörünü zip'le
         shell: pwsh
