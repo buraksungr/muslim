@@ -91,8 +91,22 @@ jobs:
           retention-days: 14
 
       - name: Paketle (build_windows.bat / shorts_studio.spec)
-        shell: cmd
-        run: build_windows.bat /ci
+        shell: pwsh
+        run: |
+          # Çıktıyı dosyaya al: hata durumunda annotation olarak yayınlanacak
+          cmd /c "build_windows.bat /ci 2>&1" | Tee-Object -FilePath build.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            $text = Get-Content build.log -Raw -ErrorAction SilentlyContinue
+            $key = ($text -split "`r?`n") |
+                   Where-Object { $_ -match "(?i)error|hata|traceback|exception|not found|failed|cannot" } |
+                   Select-Object -First 30
+            if (-not $key) { $key = ($text -split "`r?`n") | Select-Object -Last 30 }
+            $msg = ($key -join "%0A").Replace("%", "%25").Replace("%250A", "%0A")
+            if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
+            Write-Host "::error title=Paketleme-hatasi::$msg"
+          }
+          exit $rc
 
       - name: Paket içeriğini doğrula (exe + FFmpeg + fontlar + Qt)
         shell: pwsh
@@ -148,6 +162,7 @@ jobs:
         with:
           name: build-logs
           path: |
+            build.log
             smoke.log
             selftest-exe.log
             build/selftest.log
