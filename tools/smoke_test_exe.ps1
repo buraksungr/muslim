@@ -36,20 +36,15 @@ Write-Host ("Boyut: {0:N0} bayt" -f (Get-Item $exe).Length)
 $log = Join-Path (Get-Location) "selftest-exe.log"
 if (Test-Path $log) { Remove-Item $log }
 
-# GUI alt sistemi: offscreen platform ile ekran/oturum gerektirmeden çalışsın
+# GUI alt sistemi: offscreen platform ile ekran/oturum gerektirmeden çalışsın.
+# (Yalnızca bu betiğin başlattığı süreçler için; eski değer sonda geri konur.)
+$prevQt = $env:QT_QPA_PLATFORM
 $env:QT_QPA_PLATFORM = "offscreen"
 
-# 0a) GERCEK KULLANICI SENARYOSU: argumansiz acilis, pencere acilmali.
-#     (console=False + sys.stderr None cokmesini yakalayan asil test)
-$guiTest = Join-Path $PSScriptRoot "test_gui_launch.ps1"
-if (Test-Path $guiTest) {
-    Write-Host "=== GUI acilis testi (gercek kullanici senaryosu) ==="
-    & pwsh -NoProfile -File $guiTest -Exe $exe
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "GUI acilis testi BASARISIZ"
-        exit 1
-    }
-}
+# NOT: Gercek kullanici senaryosu (argumansiz acilis, gercek pencere) ayri bir
+# adimda calisir: tools/test_gui_launch.ps1. Burada QT_QPA_PLATFORM=offscreen
+# kullandigimiz icin o testi buradan CAGRMIYORUZ (offscreen'de pencere tanitici
+# olmaz, MainWindowHandle=0 cikar).
 
 # 0) En temel kontrol: exe hic aciliyor mu? (--version, GUI/arayuz yok)
 $verLog = Join-Path (Get-Location) "version-exe.log"
@@ -114,6 +109,8 @@ if (-not (Test-Path $log)) { $problems += "log dosyasi yok" }
 if ($text -notmatch "SELFTEST_RESULT=PASS") { $problems += "SELFTEST_RESULT=PASS yok" }
 
 if ($problems.Count -gt 0) {
+    if ($null -eq $prevQt) { Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
+    else { $env:QT_QPA_PLATFORM = $prevQt }
     $key = ($text -split "`r?`n") |
            Where-Object { $_ -match "(?i)\[X\]|HATA|EKSIK|error|traceback|module|dll|platform" } |
            Select-Object -First 25
@@ -124,4 +121,6 @@ if ($problems.Count -gt 0) {
 }
 
 Write-Host "SMOKE TEST GECTI: dogal ve paketli ortam saglikli."
+if ($null -eq $prevQt) { Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
+else { $env:QT_QPA_PLATFORM = $prevQt }
 exit 0
