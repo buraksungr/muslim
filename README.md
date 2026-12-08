@@ -1,1 +1,499 @@
-# muslim
+# Shorts Studio — Ücretsiz YouTube Shorts Video Üretici (Windows)
+
+Sıcak, loş, kehribar tonlu sinematik arka planlar üzerine **daktilo efektiyle**
+başlık + ayet listesi yazan, **1080×1920 / 9:16 / 30 FPS / MP4 (H.264)** videolar
+üreten masaüstü uygulaması.
+
+<p align="center">
+  <img src="docs/ornek-1-orta.png" width="300" alt="Örnek çıktı — İnşirah Suresi">
+  <img src="docs/ornek-2-baslangic.png" width="300" alt="Örnek çıktı — video başlangıcı">
+</p>
+
+**Her şey ücretsiz:** ücretli API, lisanslı kütüphane veya abonelik yoktur.
+Yapay zekâ arka planı isterse Cloudflare Workers AI'ın **ücretsiz** katmanı,
+başlık/açıklama önerisi isterse Gemini'nin **ücretsiz** anahtarı kullanılır —
+ikisi de tamamen opsiyoneldir. Anahtar yoksa uygulama internetsiz **prosedürel**
+arka planla çalışmaya devam eder.
+
+---
+
+## İndir (en kolay yol)
+
+Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
+
+1. **[ShortsStudio-Setup-1.0.3.exe](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-Setup-1.0.3.exe)**
+   dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
+2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
+   (`%LOCALAPPDATA%\Programs\ShortsStudio`).
+3. Kurulumun sonunda **"Shorts Studio'yu başlat"** işaretli gelir; bırakırsanız
+   uygulama hemen açılır. Sonrasında Başlat menüsü / masaüstü kısayolundan açabilirsiniz.
+
+> **SmartScreen uyarısı:** Kurulum imzasız açık kaynak derlemesidir; Windows
+> "bilinmeyen yayımcı" diyebilir → **Ek bilgi → Yine de çalıştır**.
+> Kaldırmak için: **Ayarlar → Uygulamalar** veya Başlat menüsündeki *Shorts Studio'yu kaldır*.
+
+Sorun mu var? Günlük dosyası: `%LOCALAPPDATA%\ShortsStudio\logs\app.log`
+
+---
+
+## İçindekiler
+
+1. [Özellikler](#1-özellikler)
+2. [Kurulum (Windows)](#2-kurulum-windows)
+3. [Hızlı başlangıç](#3-hızlı-başlangıç)
+4. [API anahtarları (opsiyonel)](#4-api-anahtarları-opsiyonel)
+5. [Arayüz rehberi](#5-arayüz-rehberi)
+6. [Video tasarımı ve efektler](#6-video-tasarımı-ve-efektler)
+7. [Proje dosyası ve çıktılar](#7-proje-dosyası-ve-çıktılar)
+8. [Kurulum paketi ve yayın](#8-kurulum-paketi-ve-yayın)
+9. [Mimari](#9-mimari)
+10. [Testler](#10-testler)
+11. [Sorun giderme](#11-sorun-giderme)
+12. [Yasal / dini notlar ve lisanslar](#12-yasal--dini-notlar-ve-lisanslar)
+
+---
+
+## 1. Özellikler
+
+| Alan | Destek |
+|---|---|
+| Çıktı | MP4 · H.264 (libx264, `yuv420p`, CRF 18, `+faststart`) · 1080×1920 · 30 FPS · 15–20 sn |
+| Arka plan | (a) Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` <br> (b) kullanıcı görseli <br> (c) internetsiz prosedürel resim |
+| Hareket | Ken Burns (1.00 → 1.07, ease-in-out, çok hafif kayma), fener ışıması, toz parçacıkları, vinyet, film grain |
+| Yazı | Daktilo efekti (harf başına ~0,15 sn fade-in), süs çizgileri, yarı saydam panel, gölge, imleç |
+| Font | Gömülü OFL serif: **EB Garamond**, **Cormorant Garamond** — Türkçe `İ ı ş ğ ç ö ü â î û` tam destek |
+| Ses | Opsiyonel ambiyans + müzik kanalı (AAC 192k/48 kHz), 1 sn fade-in / 1,5 sn fade-out, ses düzeyi |
+| Müzik | (a) **yerleşik üretici** (offline, telifsiz, 6 makam, sözsüz) <br> (b) **Lyria RealTime** (deneysel, mevcut Gemini anahtarı) <br> (c) kütüphane / kendi dosyanız <br> (d) müzik yok — hepsi video süresine tam oturur |
+| İçerik | `api.alquran.cloud` üzerinden **anahtarsız** Türkçe meal (kutsal metin asla LLM'e üretilmez) |
+| Meta veri | Opsiyonel Gemini ile başlık/açıklama/hashtag ve arka plan prompt varyasyonu |
+| Üretim | Kuyruk (toplu render), iptal, canlı önizleme, ilerleme çubuğu, günlük |
+| Proje | JSON kaydet/aç, çıktı klasörü seçimi, her videonun yanına `.txt` |
+
+---
+
+## 2. Kurulum (Windows)
+
+> Hazır kurulumu kullanacaksanız yukarıdaki [İndir](#i̇ndir-en-kolay-yol)
+> bölümü yeterlidir; bu bölüm kaynaktan çalıştırmak/derlemek içindir.
+
+### 2.0 Gereksinimler
+
+* **Windows 10/11 (64-bit)**
+* **Python 3.11+** — [python.org/downloads](https://www.python.org/downloads/) (kurulumda
+  *“Add python.exe to PATH”* işaretleyin)
+* İnternet yalnızca **ilk kurulumda** (pip paketleri + FFmpeg ikilisi) ve opsiyonel
+  AI/meal özellikleri için gerekir. Render tamamen çevrimdışı çalışır.
+
+### 2.1 Kaynaktan çalıştırma
+
+```bat
+git clone <bu-depo>
+cd muslim
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python -m shorts_studio
+```
+
+İlk çalıştırmada `imageio-ffmpeg` paketi FFmpeg ikilisini (libx264 + aac) kendisi
+indirir; **kullanıcı ayrıca FFmpeg kurmak zorunda değildir**.
+
+### 2.2 Ortamı doğrula
+
+```bat
+python -m shorts_studio --selftest
+```
+
+Çıktıda fontlar, FFmpeg, klasörler ve paketler kontrol edilir:
+
+```
+Shorts Studio — kendi kendini test
+====================================================
+ ✓ Font: EB Garamond / regular → EBGaramond-Regular.ttf
+ ✓ Türkçe glif testi (İnşirah) genişlik: 187.4px
+ ✓ FFmpeg: ...\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-....exe
+ ✓ Veri klasörü: C:\Users\<kullanıcı>\AppData\Roaming\ShortsStudio
+...
+Sonuç: TÜM KONTROLLER GEÇTİ
+```
+
+### 2.3 Veri klasörleri
+
+| Ne | Yer |
+|---|---|
+| Ayarlar (API anahtarları dahil) | `%APPDATA%\ShortsStudio\config.json` |
+| Arka plan kütüphanesi | `%APPDATA%\ShortsStudio\backgrounds\` |
+| Varsayılan çıktı | `%APPDATA%\ShortsStudio\output\` |
+| **Günlükler** | `%LOCALAPPDATA%\ShortsStudio\logs\app.log` (döner: 2 MB × 4) |
+
+Program klasörüne **hiçbir şey yazılmaz** (kurulum klasörü salt okunur olabilir).
+Depodan çalıştırırken de aynı `%APPDATA%` yolu kullanılır; `SHORTS_STUDIO_HOME`
+ortam değişkeni tüm kullanıcı verisi yolunu değiştirir (testler/CI kullanır).
+
+---
+
+## 3. Hızlı başlangıç
+
+1. Uygulamayı açın → **1 · İçerik** sekmesi gelir.
+2. Başlık: `İnşirah Suresi` · Alt başlık: `(94. Sure)` · Metin: ayet satırları.
+3. **Sure/ayet getir…** ile meali API'den çekebilir, düzenleyebilirsiniz.
+4. **2 · Arka Plan** → mod seçin. Anahtar yoksa *c) Prosedürel* ile devam edin.
+5. Sağdaki önizlemeye tıklayarak **fener ışıma noktaları** ekleyin.
+6. **Bu videoyu üret** → `output/` klasöründe `.mp4` + `.txt`.
+
+Örnek üretim (GUI olmadan, hat testi için):
+
+```bat
+python tools\make_demo.py --out demo_output
+```
+
+Tipik süreler (4 çekirdekli bir dizüstünde): 17 sn'lik video ≈ **25–45 sn** render.
+
+---
+
+## 4. API anahtarları (opsiyonel)
+
+Hiçbir anahtar kodda **sabit değildir**. Hepsi **Araçlar → Ayarlar / API anahtarları**
+ekranından girilir ve yalnızca yerel `config.json` dosyasında saklanır.
+
+### 4.1 Cloudflare Workers AI (yapay zekâ arka planı)
+
+1. [dash.cloudflare.com](https://dash.cloudflare.com) → ücretsiz hesap açın
+   (kredi kartı gerekmez).
+2. Sağ paneldeki **Account ID**'yi kopyalayın → Ayarlar → *Hesap kimliği*.
+3. **My Profile → API Tokens → Create Token** → **Workers AI** şablonunu seçin
+   (izin: *Account → Workers AI → Read*) → token'ı kopyalayın.
+4. Token'ı *API token* alanına yapıştırın → **Bağlantıyı test et**.
+
+Model: `@cf/black-forest-labs/flux-1-schnell` (4 adım, hızlı, ücretsiz günlük kota).
+Model **1024×1024 kare** üretir; 9:16 için uygulama blur'lı yansıtma ile genişletir ve
+bunu arayüzde bildirir. Prompt'a `vertical composition` eklerseniz kompozisyon daha
+iyi olur.
+
+> Hata, kota (429) veya internet yoksa uygulama **otomatik olarak prosedürel yedeğe**
+> düşer, günlüğe ve ekrana uyarı yazar. Render hiçbir zaman anahtar yüzünden durmaz.
+
+### 4.2 Gemini (yalnızca meta veri — opsiyonel)
+
+1. [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey) →
+   **Create API key** (ücretsiz).
+2. Ayarlar → *Gemini API anahtarı* → **Bağlantıyı test et**.
+
+Kullanım alanları: YouTube **başlık / açıklama / hashtag** önerisi ve **arka plan prompt
+varyasyonları**. **Kutsal metin üretmez**; ayetler yalnızca `api.alquran.cloud`'dan gelir.
+
+**Model adı artık sabit değil:** uygulama `models` uç noktasından anahtarınızın
+erişebildiği modelleri listeler, en uygun **kararlı `flash`** modelini otomatik seçer
+ve Ayarlar'da “Seçili model” olarak gösterir. Google bir modeli emekliye ayırırsa
+(“Model bulunamadı”) uygulama listeyi yeniler ve **sıradaki uygun modele geçer**;
+429'da “ücretsiz günlük kota doldu” mesajı verir. İsterseniz *Modeli elle değiştir*
+ile listeden başka bir model seçebilirsiniz (`config.json` → `gemini_model`).
+Aynı şekilde Cloudflare görsel modeli de Ayarlar'dan değiştirilebilir
+(`cloudflare_model`).
+
+### 4.3 api.alquran.cloud (anahtarsız)
+
+Sure/ayet diyaloğu sure numarası (1–114), Türkçe meal sürümü ve ayet aralığı seçtirir;
+meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
+
+---
+
+## 5. Arayüz rehberi
+
+```
+┌──────────────────────────────┬───────────────────────────────────────┐
+│ Video 1/3            ◀  ▶    │  Önizleme                             │
+│ [1·İçerik][2·Arka Plan][3·Yazı]   (tuvale tıkla → fener noktası)     │
+│  Başlık / Alt başlık / Metin │  [Önizle]  An: ─────●──  80%          │
+│  Süre 15–20 sn               ├───────────────────────────────────────┤
+│  Sure/ayet getir…            │  Render ve kuyruk                     │
+│  Yayın metni (.txt)          │  [Kuyruğa ekle][Çoğalt][Sil]          │
+│                              │  • 1. İnşirah Suresi · 17 sn           │
+│                              │  Çıktı: C:\...\output      [Klasör][Aç]│
+│                              │  [Bu videoyu üret][Kuyruğu üret][İptal]│
+│                              │  ▓▓▓▓▓▓▓░░░░  ilerleme / günlük        │
+└──────────────────────────────┴───────────────────────────────────────┘
+```
+
+* **Önizleme tuvali**: sol tık = ışıma noktası, sol tık + sürükle = çoklu nokta,
+  sağ tık = son noktayı sil, orta tık = tümünü sil. Noktalar normalize (0–1)
+  koordinattır, çözünürlükten bağımsızdır.
+* **An kaydırıcısı**: videonun %'si — daktilonun herhangi bir anını kontrol edin.
+* **Kuyruk**: “Kuyruğa ekle/Çoğalt” ile birden fazla video; **Kuyruğu üret** hepsini
+  sırayla üretir. Çift tık = düzenlemek için aç.
+* Kısayollar: `Ctrl+P` önizle, `Ctrl+R` üret, `Ctrl+S` kaydet, `Ctrl+,` ayarlar,
+  `Ctrl+Q` sure getir.
+
+### 2 · Arka Plan
+
+* **Mod**: (a) yapay zekâ / (b) kendi görseli / (c) prosedürel.
+* **Prompt**: varsayılan sinematik prompt hazır; “Varsayılana dön” ile geri alınır.
+* **Arka planı üret**: görsel üretir, `backgrounds/` klasörüne kaydeder.
+* **Kütüphane**: üretilen/içe aktarılan tüm arka planlar küçük resimleriyle listelenir,
+  tekrar tekrar kullanılabilir, silinebilir.
+* **Prosedürel**: 3 sahne (`archway`, `lanterns`, `night`) + `seed` (tohum).
+* **Hareket/efekt**: Ken Burns aç/kapa, zoom bitişi, dikey kayma, toz parçacığı sayısı.
+* **Ses**: dosya seç, ses düzeyi kaydırıcısı (1 sn fade-in/out otomatik).
+
+### 3 · Yazı
+
+Font, ağırlık, metin ve süs renkleri, başlık/alt başlık/metin boyutları, konum
+(sağ/orta/sol) ve hizalama, panel/gölge/süs/imleç anahtarları, panel yoğunluğu ve
+“yazı bitiş anı” (%50–90, varsayılan %75).
+
+### 4 · Müzik
+
+Her video için ayrı müzik. Dört mod:
+
+| Mod | Ne yapar | Not |
+|---|---|---|
+| **Yerleşik üretici** (varsayılan) | NumPy ile sentez: ney benzeri solo + drone (karar & beşli) + hafif def/bendir + uzun yumuşak yankı | **İnternetsiz**, telifsiz; 6 makam, karar seçilebilir, seed ile tekrarlanabilir |
+| **Lyria RealTime** | Google'ın gerçek zamanlı müzik modeli; ağırlıklı prompt ile üretir | **Deneysel**; mevcut Gemini anahtarını kullanır, ek anahtar/ücret gerekmez; erişim yoksa otomatik yerleşik üreticiye düşer |
+| **Kütüphane / kendi dosyanız** | `%APPDATA%\ShortsStudio\music\` altındaki müzikler (mp3, wav, ogg, m4a) | Kütüphaneye kopyalanır, kırpılır/döngüye alınır |
+| **Müzik yok** | Sessiz video | — |
+
+* **Makamlar**: Hicaz, Rast, Hüseyni, Uşşak, Nihavend, Segâh — perdeler **cent**
+  cinsinden tanımlıdır; dörtte bir sesler (koma) korunur, 12-TET'e yuvarlanmaz.
+* **Duygu**: Sakin / Hüzünlü / Aydınlık — tempo, nota yoğunluğu ve oktavı değiştirir.
+* **Tohum (seed)**: aynı tohum = aynı müzik. “Rastgele” ile yeni varyasyon.
+* **Müzik üret** → üretir, kütüphaneye kaydeder, **▶ Ön dinle** ile dinlersiniz.
+* **Ses düzeyi**: varsayılan **%22** — yazıyı ve atmosferi bastırmaz. FFmpeg
+  tarafında AAC **192 kbps / 48 kHz** olarak mevcut ambiyansla aynı kanala harmanlanır
+  (yumuşak limiter; kırpma yok).
+* Süre her zaman **tam video süresi**: 1 sn fade-in, 1,5 sn fade-out; kısa
+  dosyalarda eşit güçte olmayan (doğrusal) çapraz geçişle **duyulmayan dikiş**.
+* Video yanındaki `.txt` dosyasına `Müzik: yerleşik üretim (telifsiz) — Hicaz, seed 42`
+  gibi kaynak satırı yazılır.
+* Müzik **tamamen enstrümantaldir** (sözsüz). Kendi dosyanızı kullanırsanız **telif
+  sorumluluğu size aittir**; yalnızca hakkına sahip olduğunuz kayıtları ekleyin.
+
+> Lyria isteğe bağlıdır: `pip install google-genai`. Kurulmazsa uygulama sorunsuz
+> çalışır, yalnızca yerleşik üretici görünür.
+
+---
+
+## 6. Video tasarımı ve efektler
+
+<p align="center"><em>Yukarıdaki iki kare, uygulamanın ürettiği gerçek çıktılardır
+(prosedürel arka plan + daktilo efekti).</em></p>
+
+### Hareket (çok yavaş, neredeyse fark edilmez)
+
+* **Ken Burns**: `zoom 1.00 → 1.07`, `ease-in-out` (0,5 − 0,5·cos(πt)),
+  yatay %0,6 / dikey −%1,0 kayma. Arka plan, en büyük zoom + kaymayı karşılayacak
+  kadar **oversize** hazırlanır → kenar boşluğu oluşmaz.
+* **Fener ışıması**: işaretlediğiniz her noktada toplamalı (additive) radial sprite;
+  her fenerin kendi fazı ve frekansıyla yavaş sinüs titreşimi (alev hissi).
+  Metin panelinin üzerine denk gelen noktalar otomatik olarak sönümlenir.
+* **Toz**: 26 (ayarlanabilir) bulanık zerre, yukarı doğru çok yavaş süzülür + salınım.
+* **Vinyet** + yumuşak **film grain** (hazır gürültü kareleri döndürülür).
+
+### Yazı ve daktilo
+
+* Başlık/alt başlık 0,25 sn'den itibaren 0,8 sn'de belirir (smoothstep).
+* Gövde satırları harf harf yazılır: her karakter ~0,15 sn'de fade-in,
+  satırlar arasında 0,35 sn duraklama, isteğe bağlı yanıp sönen imleç.
+* **Hız otomatik**: toplam yazma süresi = `done_ratio` (varsayılan 17 sn × %75 =
+  12,75 sn) − başlangıç; karakter sayısına bölünür. Sonra bekler ve **son 1 sn**'de
+  yumuşakça kararır.
+* Panel: kenarları yumuşatılmış (feather) koyu gradyan + ince kehribar çizgi.
+* Süs: incelen çizgi + merkezde elmas (Pillow ile çizilir; `accent_color`).
+* Uzun metin otomatik sığdırılır: gövde fontu küçülür, gerekirse satırlar kırpılıp `…`.
+
+### Prosedürel arka plan (internetsiz)
+
+Tamamı kodla çizilir (Pillow + NumPy + OpenCV), deterministik (`seed`):
+
+1. Düzensiz taş blok duvar (derz, çatlak, çok ölçekli gürültü)
+2. İki merkezli **sivri kemer** geometrisi (matematiksel olarak doğru yaylar) +
+   taş çerçeve (voussoir) ve derzler
+3. Kemerden taşan sıcak kehribar ışık, ahşap kapı kanadı (çiviler, demir kuşak, kenar ışığı)
+4. Işık huzmeleri, zemin taşları ve zemine düşen ışık havuzu
+5. Fener sprite'ları + hale, bloom, vinyet, filmik S eğrisi, grain
+
+Üç sahne: `archway` (taş kemerli kapı), `lanterns` (fenerli koridor),
+`night` (hilal, kubbe ve minare silueti).
+
+---
+
+## 7. Proje dosyası ve çıktılar
+
+```
+output/
+  insirah-suresi-1a2b3c.mp4     # 1080x1920, 30 fps, H.264 + faststart
+  insirah-suresi-1a2b3c.txt     # YouTube başlık / açıklama / hashtag
+```
+
+* Dosya adı: başlığın Türkçe-güvenli slug'ı + kısa kimlik (`insirah-suresi-1a2b3c`).
+* `.txt` içeriği: başlık, boş satır, açıklama, boş satır, hashtagler.
+* **Proje (JSON)**: `Proje → Kaydet`. Şema sürümlüdür (`schema: 1`); eksik/bilinmeyen
+  alanlar uygulamayı bozmaz. Kuyruktaki tüm videolar, tüm ayarlarıyla saklanır.
+
+---
+
+## 8. Kurulum paketi ve yayın
+
+### 8.1 GitHub Actions ile otomatik sürüm (önerilen)
+
+`.github/workflows/release.yml`:
+
+| Tetikleyici | Sonuç |
+|---|---|
+| `v*` biçiminde **tag push** (örn. `v1.0.3`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `ShortsStudio-Setup-<sürüm>.exe`** |
+| **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
+
+Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
+`build_windows.bat /ci` (PyInstaller `dist\ShortsStudio`) → içerik doğrulama →
+**gerçek kullanıcı senaryosu** (argümansız açılış: 15 sn sonra süreç ayakta,
+`MainWindowHandle != 0`, günlükte `Traceback` yok) → `--selftest` →
+`choco install innosetup` → `ISCC.exe /DAppVersion=<sürüm>` →
+**kurulum testi**: `/VERYSILENT /DIR=...` ile geçici klasöre kur → kurulu exe'yi
+aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiğini doğrula →
+`softprops/action-gh-release` (yalnızca setup exe).
+
+Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
+
+```bat
+REM shorts_studio/__init__.py içinde APP_VERSION = "1.0.3"
+git tag v1.0.3
+git push origin v1.0.3
+```
+
+CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
+
+### 8.2 Yerelde paketleme (geliştirici)
+
+```bat
+build_windows.bat            REM etkileşimli (sonunda pause)
+build_windows.bat /ci        REM CI modu: pause yok, hata kodlarıyla çıkar
+```
+
+Sonuç: **`dist\ShortsStudio\ShortsStudio.exe`** (tek klasör; tüm DLL'ler ve `_internal` yanında).
+
+### 8.3 Yerelde kurulum exe'si (Inno Setup)
+
+```bat
+REM 1) PyInstaller paketi
+build_windows.bat /ci
+
+REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.3 installer\ShortsStudio.iss
+```
+
+Çıktı: `installer\out\ShortsStudio-Setup-1.0.3.exe`
+
+Kurulum betiği (`installer/ShortsStudio.iss`) özellikleri: yönetici izni gerekmez
+(`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\ShortsStudio`,
+`lzma2/ultra64` sıkıştırma, Türkçe + İngilizce arayüz, Başlat menüsü kısayolu,
+isteğe bağlı masaüstü kısayolu (varsayılan işaretli), kurulum sonunda
+"Shorts Studio'yu başlat" ve kaldırıcı.
+
+## 9. Mimari
+
+```
+shorts_studio/
+├── __main__.py            # giriş noktası + --selftest
+├── config.py              # yollar, ayar dosyası (API anahtarları burada saklanır)
+├── core/
+│   ├── models.py          # VideoSpec/TextSpec/... + JSON (proje) şeması, slug
+│   ├── runner.py          # JobContext: ilerleme + iptal
+│   ├── fonts.py           # gömülü fontlar, Türkçe satır sarma, sığdırma
+│   ├── text.py            # düzen (layout), panel/süs, daktilo birleştirme
+│   ├── effects.py         # Ken Burns, glow, toz, vinyet, grain, blur-fill
+│   ├── renderer.py        # render hattı + önizleme karesi
+│   ├── writer.py          # FFmpeg süreç yönetimi (stdin'e RGB pipe) + ses harmanı
+│   ├── audio.py           # ses filtresi + doğrulama
+│   ├── music_model.py     # makam/perde (cent), duygu, MusicSpec
+│   ├── music_builtin.py   # yerleşik müzik sentezi (NumPy, offline)
+│   ├── music_library.py   # müzik kütüphanesi + WAV yazımı
+│   └── music_audio.py     # fade / süreye uydurma / döngü dikişi
+├── backgrounds/
+│   ├── procedural.py      # internetsiz arka plan ressamı
+│   └── store.py           # backgrounds/ kütüphanesi (kaydet/listele/sil)
+├── services/
+│   ├── cloudflare.py      # Workers AI (FLUX schnell) istemcisi
+│   ├── quran.py           # api.alquran.cloud Türkçe meal
+│   ├── gemini.py          # model keşfi + meta veri / prompt varyasyonu
+│   └── lyria.py           # Lyria RealTime (deneysel, opsiyonel SDK)
+└── ui/
+    ├── theme.py           # koyu kehribar QSS teması
+    ├── workers.py         # QThread: RenderWorker, QueueWorker, FunctionWorker
+    ├── preview.py         # 9:16 tuval + ışıma noktası işaretleme
+    ├── dialogs.py         # Ayarlar, Sure getir, Yayın metni, Hakkında
+    └── main_window.py     # ana pencere
+assets/fonts/              # EB Garamond, Cormorant Garamond + OFL lisansları
+tests/                     # pytest (hızlı + gerçek kodlama testleri)
+tools/make_demo.py         # GUI'siz örnek üretim
+```
+
+**Performans stratejisi** — pahalı işler kare döngüsünden önce bir kez yapılır:
+
+| Katman | Ne zaman | Karede maliyet |
+|---|---|---|
+| Oversize arka plan (LANCZOS) | 1 kez | `warpAffine` ~2 ms |
+| Panel + süs maskeleri | 1 kez | 1 alfa birleştirme |
+| Satır glif maskeleri | karakter sayısı değişince (önbellek) | satır başına 1 birleştirme |
+| Vinyet / grain kareleri / glow sprite / toz | 1 kez | çarpma/toplama |
+| FFmpeg | — | ham RGB → stdin (pipe) |
+
+Ölçülen değerler (1080×1920): warp 2,2 ms · ışıma 0,6 ms · toz 0,3 ms ·
+metin ~8 ms · vinyet 0,8 ms · grain 0,9 ms → **~13–20 ms/kare**.
+
+---
+
+## 10. Testler
+
+```bat
+pip install -r requirements-dev.txt
+python -m pytest -m "not slow"    # hızlı: model, düzen, font, efektler (~15 sn)
+python -m pytest                  # tümü: gerçek MP4 kodlama, iptal, ses, müzik (~50 sn)
+```
+
+Kapsananlar: Türkçe slug/glifler (`İnşirah`, `İıŞşĞğÇçÖöÜüÂâÎû`), satır sarma,
+daktilo zamanlamasının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktısı
+(H.264/yuv420p/1080×1920/30 fps), iptalde yarım dosya bırakmama, ses fade'leri
+(RMS ölçümü), AI anahtarı yokken prosedürel yedeğe düşme.
+
+Müzik ve model testleri (v1.0.3): üretilen müziğin **tam süre**, stereo, NaN/kırpma
+içermemesi; aynı seed → bit düzeyinde aynı çıktı; **altı makamın** hepsi; perdelerin
+12-TET'e yuvarlanmamış olması (ör. Segâh 113,2 cent); fade uçlarının sessizliği ve
+döngü dikişinde sıçrama olmaması; **gerçek MP4'te** ffprobe ile `Audio: aac, 48000 Hz,
+stereo ≈192 kb/s` ve `Duration: 00:00:XX.00` doğrulaması; müzik yoksa ses akışı
+oluşmaması; ambiyans + müzik harmanının tek AAC kanalında birleşmesi; eski (şema 1)
+projelerin `music` alanı olmadan açılması. Gemini tarafında sahte API yanıtlarıyla
+model sıralaması, sayfalama, **emekli modelde 404 → sıradaki modele geçiş**, 429 kota
+ve 401 anahtar mesajları test edilir.
+
+---
+
+## 11. Sorun giderme
+
+| Belirti | Çözüm |
+|---|---|
+| `FFmpeg bulunamadı` | `pip install imageio-ffmpeg`; kurumsal proxy varsa `SHORTS_STUDIO_FFMPEG=C:\yol\ffmpeg.exe` ayarlayın. |
+| `Cloudflare: API token geçersiz (401)` | Token'da *Workers AI → Read* izni olmalı; Hesap kimliği 32 karakter hex olmalı. |
+| `429 kota aşıldı` | Ücretsiz günlük kota doldu; yarın tekrar deneyin veya prosedürel modu kullanın. |
+| Arka plan üretilmiyor, video yine çıkıyor | Beklenen davranış: otomatik **prosedürel yedek** devreye girer (uyarı gösterilir). |
+| Türkçe harfler kutu görünüyor | `python -m shorts_studio --selftest` ile font kontrolü yapın; `assets/fonts` klasörü eksik olmamalı. |
+| Render çok yavaş | Ayarlar → Kodlayıcı hızı `veryfast`, CRF 20–22, önizleme kalitesi `low`. |
+| Önizleme boş | `Ctrl+P`; önizleme ilk seferde ~3 sn, sonra ~0,3 sn (önbellek). |
+| `.exe` başlamıyor | Önce **`%LOCALAPPDATA%\ShortsStudio\logs\app.log`** dosyasına bakın. Yoksa kurulumu onarın (kurulumu yeniden çalıştırın) veya `ShortsStudio.exe --selftest --with-gui --log selftest.log` çalıştırın. Antivirüs karantinası da olabilir. |
+| SmartScreen uyarısı | İmzasız açık kaynak derlemesi olduğu için normaldir: **Ek bilgi → Yine de çalıştır**. |
+| Başlatınca hata penceresi çıkıyor | Pencere günlük dosyasının yolunu gösterir; o dosyayı [issue](https://github.com/buraksungr/muslim/issues) olarak paylaşın. |
+| Ses eklenmiyor | `.mp3/.wav/.m4a/.aac/.ogg/.opus/.flac` desteklenir; dosya bozuksa uyarı verilip sessiz devam edilir. |
+
+---
+
+## 12. Yasal / dini notlar ve lisanslar
+
+* **Kutsal metin asla yapay zekâ ile üretilmez.** Meal `api.alquran.cloud` üzerinden
+  indirilir, kullanıcı düzenler ve onaylar. Gemini'ye yalnızca başlık/konu bilgisi
+  gider; ayet metni gönderilmez ve model sistem talimatıyla ayet/hadis yazmaktan
+  men edilir.
+* **Fontlar**: EB Garamond (Octavio Pardo) ve Cormorant Garamond (Christian Thalmann),
+  **SIL Open Font License 1.1** — gömülü ve yeniden dağıtılabilir.
+  Lisans metinleri: `assets/fonts/OFL-EBGaramond.txt`, `assets/fonts/OFL-Cormorant.txt`.
+* **Yazılım**: PySide6 (LGPLv3), Pillow, NumPy, OpenCV, imageio-ffmpeg, requests —
+  hepsi ücretsiz/açık kaynak. FFmpeg ikilisi `imageio-ffmpeg` ile gelir.
+* Üretilen videoların telif/hakları ve yayın sorumluluğu kullanıcıya aittir;
+  üçüncü taraf müzik/ambiyans dosyalarının lisansını kontrol edin.
