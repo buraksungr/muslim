@@ -339,3 +339,7 @@ def test_console_check_never_blocks_release():
 
     # Gerçek tespit ile "denetim yapılamadı" birbirinden ayrılmalı
     assert "supheli_pencereler=[1-9]" in block
+
+    # GitHub Actions pwsh adımının sonuna "exit $LASTEXITCODE" ekler; bilgilendirici
+    # bir çağrının kodu sıfırlanmazsa adım yine 1 ile biter (v1.2.1: 3. kırmızı koşu).
+    assert "$LASTEXITCODE = 0" in block, "bilgilendirici adım $LASTEXITCODE'u sıfırlamalı"
