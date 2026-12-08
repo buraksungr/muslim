@@ -79,6 +79,8 @@ class MainWindow(FramelessWindow):
         self._started_at = 0.0
         self._last_video: Path | None = None
         self._section = "content"
+        #: Kapanış başladı mı? Çalışan işler bu bayrağı görüp erken çıkar.
+        self._closing = False
 
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
         self.resize(1360, 900)
@@ -595,7 +597,10 @@ class MainWindow(FramelessWindow):
         def job(ctx):
             from ..core.preview_video import build_proxy
             from ..core.renderer import build_render_mix, resolve_music
+            from ..core.runner import CancelledError
 
+            if self._closing:
+                raise CancelledError("Kapanış")
             still = preview_frame(spec, ratio, size=size, fast=fast)
             # Müzik hazırlığı: yerleşik üretim de önizlemede duyulmalı
             try:
@@ -610,6 +615,8 @@ class MainWindow(FramelessWindow):
                 mix_path, warns = build_render_mix(spec, ctx)
             except Exception:                     # noqa: BLE001 - sessiz proxy de olur
                 mix_path, warns = "", []
+            if self._closing:
+                raise CancelledError("Kapanış")
             ctx.progress(10.0, "Video önizlemesi kodlanıyor…", force=True)
             proxy = build_proxy(spec, size_name=proxy_size, mix_path=mix_path,
                                 ctx=ctx, settings=settings_snapshot)
@@ -681,6 +688,8 @@ class MainWindow(FramelessWindow):
         self._set_status("Önizleme hazır")
 
     def _on_preview_failed(self, message: str) -> None:
+        if self._closing:
+            return
         first = message.splitlines()[0] if message else "bilinmeyen hata"
         self._set_status("Önizleme başarısız: " + first)
         self._log("Önizleme hatası: " + first)
@@ -1577,6 +1586,8 @@ class MainWindow(FramelessWindow):
         super().dropEvent(event)
 
     def closeEvent(self, event) -> None:          # noqa: N802
+        # Kapanış bayrağı: çalışan önizleme/ses işleri bir sonraki adımda çıkar.
+        self._closing = True
         if self.render_worker is not None and self.render_worker.isRunning():
             answer = QMessageBox.question(
                 self, "Render sürüyor", "Render sürüyor. Yine de kapatılsın mı?",
@@ -1602,9 +1613,12 @@ class MainWindow(FramelessWindow):
         for worker in list(self._workers):
             try:
                 if worker.isRunning():
+                    request_cancel = getattr(worker, "request_cancel", None)
+                    if request_cancel is not None:
+                        request_cancel()
                     wait = getattr(worker, "wait", None)
                     if wait is not None:
-                        wait(15000)
+                        wait(20000)
             except RuntimeError:
                 pass
         super().closeEvent(event)
