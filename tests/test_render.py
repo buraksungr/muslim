@@ -338,26 +338,35 @@ def test_spec_is_pyinstaller6_compatible() -> None:
 
 
 def test_verify_bundle_passes_on_built_repo_layout(tmp_path) -> None:
-    """Gerçek depo dosyalarıyla sahte bir dist kur: sayı/boyut mantığı Windows'ta da geçmeli."""
+    """Gerçek depo dosyalarıyla PyInstaller 6 düzenini kur: veriler _internal altında."""
     import shutil
     import subprocess
     import sys
 
     dist = tmp_path / "ShortsStudio"
-    (dist / "assets" / "fonts").mkdir(parents=True)
+    internal = dist / "_internal"
+    (internal / "assets" / "fonts").mkdir(parents=True)
     for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
-        shutil.copy(ROOT / "assets" / "fonts" / f, dist / "assets" / "fonts" / f)
+        shutil.copy(ROOT / "assets" / "fonts" / f, internal / "assets" / "fonts" / f)
     for f in ("icon.png", "check.png"):
-        shutil.copy(ROOT / "assets" / f, dist / "assets" / f)
+        shutil.copy(ROOT / "assets" / f, internal / "assets" / f)
     (dist / "ShortsStudio.exe").write_bytes(b"x" * 1024)
-    (dist / "imageio_ffmpeg" / "binaries").mkdir(parents=True)
-    (dist / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64-v9.0.2.exe").write_bytes(b"x")
-    (dist / "_internal" / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
-    (dist / "_internal" / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    (internal / "imageio_ffmpeg" / "binaries").mkdir(parents=True)
+    (internal / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64-v9.0.2.exe").write_bytes(b"x")
+    (internal / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
+    (internal / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     assert "doğrulandı" in proc.stdout
+
+    # PyInstaller 5 düzeni (veriler kökte) da kabul edilmeli
+    flat = tmp_path / "flat"
+    shutil.copytree(dist, flat)
+    shutil.move(str(flat / "_internal" / "assets"), str(flat / "assets"))
+    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(flat)],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
 
 
 def test_verify_bundle_detects_missing_parts(tmp_path) -> None:

@@ -11,6 +11,10 @@ Kontroller:
   * Qt platform eklentisi (qwindows.dll) pakette mi
   * ``assets/check.png`` (QSS onay kutusu) pakette mi
 
+PyInstaller 6 tek klasör düzeninde veri dosyaları ``_internal/`` altına konur
+(``sys._MEIPASS`` de orayı gösterir), PyInstaller 5 ise köke koyar. Bu yüzden
+arama hem kökte hem ``_internal/`` altında yapılır.
+
 Eksik varsa çıkış kodu 1'dir; CI bunu derleme hatası sayar.
 """
 
@@ -37,18 +41,44 @@ REQUIRED_DATA = [
     "assets/check.png",
 ]
 
+#: PyInstaller 6: ``dist/App/_internal/...``, PyInstaller 5: ``dist/App/...``
+SEARCH_ROOTS = ("", "_internal")
+
+
+def _find(dist: Path, rel: str) -> Path | None:
+    for root in SEARCH_ROOTS:
+        candidate = dist / root / rel if root else dist / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _find_glob(dist: Path, pattern: str):
+    for root in SEARCH_ROOTS:
+        base = dist / root if root else dist
+        hits = sorted(p for p in base.glob(pattern) if p.is_file())
+        if hits:
+            return hits
+    return []
+
 
 def check(dist: Path) -> list[str]:
     problems: list[str] = []
     if not (dist / "ShortsStudio.exe").is_file():
         problems.append("ShortsStudio.exe yok")
+
     for rel in REQUIRED_DATA:
-        if not (dist / rel).is_file():
-            problems.append(f"eksik veri: {rel}")
-    if not any((dist / "imageio_ffmpeg" / "binaries").glob("ffmpeg*")):
-        problems.append("FFmpeg ikilisi pakette yok (imageio_ffmpeg/binaries)")
+        if _find(dist, rel) is None:
+            problems.append(f"eksik veri: {rel} (kök ve _internal altında arandı)")
+
+    if not _find_glob(dist, "imageio_ffmpeg/binaries/ffmpeg*"):
+        # Bazı sürümlerde ikili doğrudan kökte olur
+        if not _find_glob(dist, "ffmpeg*.exe"):
+            problems.append("FFmpeg ikilisi pakette yok (imageio_ffmpeg/binaries)")
+
     if not list(dist.rglob("qwindows.dll")):
         problems.append("Qt platform eklentisi qwindows.dll pakette yok")
+
     return problems
 
 
@@ -58,12 +88,12 @@ def main(argv: list[str]) -> int:
         print(f"[HATA] Klasör yok: {dist}", file=sys.stderr)
         return 1
     problems = check(dist)
+    if problems:
+        for problem in problems:
+            print(f"[HATA] {problem}", file=sys.stderr)
+        return 1
     size_mb = sum(f.stat().st_size for f in dist.rglob("*") if f.is_file()) / 1024 / 1024
     files = sum(1 for f in dist.rglob("*") if f.is_file())
-    if problems:
-        for p in problems:
-            print(f"[HATA] {p}", file=sys.stderr)
-        return 1
     print(f"[OK] Paket doğrulandı: {files} dosya, {size_mb:.1f} MB ({dist})")
     return 0
 
