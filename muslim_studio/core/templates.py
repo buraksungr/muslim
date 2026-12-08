@@ -214,15 +214,22 @@ def from_project(project: Project, name: str = "") -> Template:
 
 
 def install_template_image(template: Template) -> str:
-    """Şablonun içindeki görseli kütüphaneye yazar, yolunu döndürür."""
-    from muslim_studio.backgrounds import store
+    """Şablonun gömülü görselini diske çıkarır, yolunu döndürür.
 
+    Görsel **kütüphaneye kaydedilmez** (her şablon uygulamasında kütüphane
+    şişmesin); geçici bir klasöre yazılır ve arka plan olarak kullanılır.
+    """
     if not template.image_data:
         return ""
     name = template.image_name or f"sablon-{uuid.uuid4().hex[:6]}.png"
-    asset = store.save_bytes(template.image_data, source="template", prompt="şablon",
-                             title=Path(name).stem)
-    return str(asset.path)
+    suffix = Path(name).suffix.lower() or ".png"
+    from muslim_studio.config import app_home
+
+    target_dir = app_home() / "templates" / "images"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{Path(name).stem[:40]}-{uuid.uuid4().hex[:6]}{suffix}"
+    target.write_bytes(template.image_data)
+    return str(target)
 
 
 def list_local_templates() -> list[Path]:

@@ -55,6 +55,7 @@ class DraftInfo:
     thumb: str = ""                    # küçük resim dosya adı
     duration: float = 17.0
     item_count: int = 1
+    summary: str = ""                 # "17 sn · prosedürel · yerleşik müzik"
 
     @property
     def path(self) -> Path:
@@ -72,10 +73,21 @@ class DraftInfo:
             return ""
         return time.strftime("%d.%m.%Y %H:%M", time.localtime(self.updated))
 
+    def subtitle(self) -> str:
+        """Liste ikinci satırı: tarih · kısa özet · “Tamamlandı”."""
+        parts = [self.date_label()]
+        if self.summary:
+            parts.append(self.summary)
+        text = "  ·  ".join(p for p in parts if p)
+        if self.done:
+            text += "   ✓ Tamamlandı"
+        return text
+
     def to_dict(self) -> dict:
         return {"id": self.id, "title": self.title, "created": self.created,
                 "updated": self.updated, "done": self.done, "thumb": self.thumb,
-                "duration": self.duration, "item_count": self.item_count}
+                "duration": self.duration, "item_count": self.item_count,
+                "summary": self.summary}
 
     @classmethod
     def from_dict(cls, data: dict) -> "DraftInfo":
@@ -148,6 +160,7 @@ def save_project(project: Project, draft_id: str | None = None, *,
     info.updated = now
     info.duration = float(project.items[0].duration) if project.items else 17.0
     info.item_count = len(project.items)
+    info.summary = spec_summary(project)
     if done is not None:
         info.done = bool(done)
     if thumb:

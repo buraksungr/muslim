@@ -2,7 +2,7 @@
 ;  Muslim Studio — Inno Setup kurulum betiği
 ;
 ;  Derleme (CI veya yerel):
-;    ISCC.exe /DAppVersion=1.0.3 installer\MuslimStudio.iss
+;    ISCC.exe /DAppVersion=1.1.0 installer\MuslimStudio.iss
 ;
 ;  Girdi: dist\MuslimStudio\  (PyInstaller tek klasör çıktısı, _internal dahil)
 ;  Çıktı: installer\out\MuslimStudio-Setup-<sürüm>.exe
@@ -17,13 +17,15 @@
 ; ===========================================================================
 
 #ifndef AppVersion
-  #define AppVersion "1.0.3"
+  #define AppVersion "1.1.0"
 #endif
 
 #define AppName        "Muslim Studio"
 #define AppPublisher   "Muslim Studio (açık kaynak)"
 #define AppExeName     "MuslimStudio.exe"
-#define AppId          "{{7C4F2E4B-8B1D-4C0E-9E5F-3D6A1C2B9F10}"
+#define AppId          "{{7C4F2E4B-8B1D-4C0E-9E5F-3D6A1C2B9F10}}"
+; NOT: GUID v1.0.x ile aynıdır (güncelleme yolu korunur); eski "Shorts Studio"
+; kurulumu [Code] bölümünde ada göre bulunup sessizce kaldırılır.
 #define SourceDir      "..\dist\MuslimStudio"
 #define OutputDir      "out"
 
@@ -114,32 +116,75 @@ begin
   Result := '{#AppVersion}';
 end;
 
-// Eski "Shorts Studio" kurulumu varsa sessizce kaldır (kullanıcı verisi
-// %APPDATA%\ShortsStudio'da kalır; uygulama ilk açılışta yeni klasöre kopyalar).
-procedure RemoveLegacyInstall();
+// Eski "Shorts Studio" kurulumu varsa sessizce kaldırır.
+// Kullanıcı verisi (%APPDATA%\ShortsStudio) SİLİNMEZ; uygulama ilk açılışta
+// yeni klasöre kopyalar (logging_setup.migrate_legacy_data).
+procedure UninstallLegacyKey(Root: Integer; const SubKey: String);
 var
   ResultCode: Integer;
-  OldUninstall: String;
-  OldDir: String;
-  UninstallKey: String;
+  DisplayName: String;
+  UninstallString: String;
+  TargetDir: String;
 begin
-  OldDir := ExpandConstant('{localappdata}\Programs\ShortsStudio');
-  OldUninstall := OldDir + '\unins000.exe';
-  if FileExists(OldUninstall) then begin
-    if Exec(OldUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
+  if not RegQueryStringValue(Root, SubKey, 'DisplayName', DisplayName) then exit;
+  if (Pos('Shorts Studio', DisplayName) = 0) and
+     (Pos('ShortsStudio', DisplayName) = 0) then exit;
+  if RegQueryStringValue(Root, SubKey, 'UninstallString', UninstallString) then begin
+    // Tırnakları temizle ve sessiz bayrakları ekle
+    UninstallString := RemoveQuotes(UninstallString);
+    if Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
             SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Log('Eski Shorts Studio kaldirildi (kod ' + IntToStr(ResultCode) + ')')
+      Log('Eski Shorts Studio kaldirildi: ' + DisplayName
+          + ' (kod ' + IntToStr(ResultCode) + ')')
     else
-      Log('Eski kurulum kaldirilamadi: ' + OldUninstall);
+      Log('Eski kurulum calistirilamadi: ' + UninstallString);
   end;
-  // Kayıt defterinde kalan kayıt (kaldırıcı silinmişse)
-  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\'
-    + '{7C4F2E4B-8B1D-4C0E-9E5F-3D6A1C2B9F10}_is1';
-  if RegKeyExists(HKCU, UninstallKey) and not FileExists(OldUninstall) then
-    RegDeleteKeyIncludingSubkeys(HKCU, UninstallKey);
-  // Eski kısayolları temizle
+  if RegQueryStringValue(Root, SubKey, 'InstallLocation', TargetDir) then
+    Log('Eski kurulum klasoru: ' + TargetDir);
+end;
+
+// Yetki yoksa sessizce geç (kurulum asla burada durmamalı)
+procedure SafeDelTree(const Directory: String);
+begin
+  try
+    if DirExists(Directory) then
+      DelTree(Directory, True, True, True);
+  except
+    Log('Silinemedi (yetki): ' + Directory);
+  end;
+end;
+
+procedure RemoveLegacyInstall();
+var
+  Names: TArrayOfString;
+  I: Integer;
+  Base: String;
+begin
+  // 1) Kayıt defterindeki eski kaldırıcıları bul ve çalıştır
+  //    (AppId bilinmediği için ada göre aranır — sürümden bağımsız).
+  if RegGetSubkeyNames(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do
+      UninstallLegacyKey(HKCU,
+        'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + Names[I]);
+  if IsAdminInstallMode then
+    if RegGetSubkeyNames(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall', Names) then
+      for I := 0 to GetArrayLength(Names) - 1 do
+        UninstallLegacyKey(HKLM,
+          'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + Names[I]);
+
+  // 2) Kaldırıcı silinmişse kalan klasörleri temizle
+  Base := ExpandConstant('{localappdata}\Programs\');
+  SafeDelTree(Base + 'ShortsStudio');
+  SafeDelTree(Base + 'Shorts Studio');
+  SafeDelTree(ExpandConstant('{pf}\ShortsStudio'));
+  SafeDelTree(ExpandConstant('{pf}\Shorts Studio'));
+
+  // 3) Eski kısayollar
   DeleteFile(ExpandConstant('{userappdata}\Microsoft\Windows\Start Menu\Programs\Shorts Studio.lnk'));
+  DeleteFile(ExpandConstant('{userappdata}\Microsoft\Windows\Start Menu\Programs\ShortsStudio.lnk'));
   DeleteFile(ExpandConstant('{autodesktop}\Shorts Studio.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\ShortsStudio.lnk'));
+  DeleteFile(ExpandConstant('{group}\Shorts Studio.lnk'));
   RemoveDir(ExpandConstant('{userappdata}\Microsoft\Windows\Start Menu\Programs\Shorts Studio'));
 end;
 

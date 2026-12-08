@@ -9,6 +9,9 @@ Kontroller:
   * FFmpeg ikilisi pakette mi (imageio_ffmpeg/binaries/ffmpeg*.exe)
   * gömülü OFL fontlar (Türkçe destekli) pakette mi
   * Qt platform eklentisi (qwindows.dll) pakette mi
+  * **Qt Multimedia** (``QtMultimedia.pyd`` + ``multimedia/windows`` eklentisi) —
+    v1.0.3'te eksikti ve "Ön dinle" sessizce başarısız oluyordu
+  * gömülü Inter arayüz fontu (``assets/fonts/InterVariable.ttf``, OFL)
   * ``assets/check.png`` (QSS onay kutusu) pakette mi
 
 PyInstaller 6 tek klasör düzeninde veri dosyaları ``_internal/`` altına konur
@@ -37,6 +40,7 @@ REQUIRED_DATA = [
     "assets/fonts/EBGaramond-Regular.ttf",
     "assets/fonts/EBGaramond-SemiBold.ttf",
     "assets/fonts/CormorantGaramond-Regular.ttf",
+    "assets/fonts/InterVariable.ttf",       # arayüz fontu (OFL 1.1)
     "assets/icon.png",
     "assets/check.png",
 ]
@@ -78,6 +82,18 @@ def check(dist: Path) -> list[str]:
 
     if not list(dist.rglob("qwindows.dll")):
         problems.append("Qt platform eklentisi qwindows.dll pakette yok")
+
+    # Qt Multimedia: "Ön dinle" ve video önizlemesinde müzik buna bağlı.
+    # Windows'ta modül "Qt6Multimedia.dll" + "multimedia/windows/..." eklentisi
+    # olarak gelir; Linux'ta "libQt6Multimedia.so.6".
+    multimedia_core = (list(dist.rglob("Qt6Multimedia.dll"))
+                       or list(dist.rglob("libQt6Multimedia.so*"))
+                       or list(dist.rglob("QtMultimedia.pyd")))
+    if not multimedia_core:
+        problems.append("Qt Multimedia modülü pakette yok (Qt6Multimedia.dll) — "
+                        "Ön dinle sessiz kalır")
+    elif not list(dist.rglob("multimedia/*")):
+        problems.append("Qt Multimedia eklentisi pakette yok (multimedia/windows)")
 
     return problems
 

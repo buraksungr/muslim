@@ -81,7 +81,7 @@ QMainWindow, QDialog {{
 }}
 #SidebarSubtitle {{ color: {MUTED}; font-size: 11px; }}
 
-QToolButton#NavItem {{
+QPushButton#NavItem {{
     background: transparent;
     border: none;
     border-radius: {RADIUS_SM}px;
@@ -90,9 +90,10 @@ QToolButton#NavItem {{
     color: {TEXT_2};
     font-size: 13px;
     font-weight: 500;
+    text-align: left;
 }}
-QToolButton#NavItem:hover {{ background-color: rgba(255, 255, 255, 0.055); color: {TEXT}; }}
-QToolButton#NavItem:checked {{
+QPushButton#NavItem:hover {{ background-color: rgba(255, 255, 255, 0.055); color: {TEXT}; }}
+QPushButton#NavItem:checked {{
     background-color: rgba(201, 162, 39, 0.16);
     color: {ACCENT};
     font-weight: 600;
@@ -247,7 +248,8 @@ QSlider::handle:horizontal {{
 QSlider::handle:horizontal:hover {{ background: #FFFFFF; }}
 QProgressBar {{
     background-color: {SURFACE_2}; border: none; border-radius: 5px;
-    height: 8px; text-align: center; color: {TEXT}; font-size: 10px;
+    min-height: 8px; max-height: 8px;
+    text-align: center; color: {TEXT}; font-size: 10px;
 }}
 QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 5px; }}
 
@@ -344,15 +346,31 @@ def platform_qss() -> str:
     return ""
 
 
+#: Onay işareti PNG'si (``__CHECK_ICON__`` yer tutucusuna yazılır)
+CHECK_ICON = ""
+
+
 def apply(app) -> str:
-    """Temayı uygular ve kullanılan font ailesini döndürür."""
+    """Temayı uygular ve kullanılan font ailesini döndürür.
+
+    Gömülü Inter, Qt'de **"Inter Variable"** adıyla kayıtlıdır (değişken font).
+    QSS'te "Inter" yazmak sessizce Segoe UI'ye düşerdi; bu yüzden aile adını
+    çalışma zamanında yerine koyuyoruz.
+    """
     family = register_fonts()
-    qss = QSS if family == UI_FONT_FAMILY else QSS.replace(f'"{UI_FONT_FAMILY}", ', "")
+    if family and family != UI_FONT_FAMILY and not family.startswith("Segoe"):
+        qss = QSS.replace(f'font-family: "{UI_FONT_FAMILY}"',
+                          f'font-family: "{family}"')
+    else:
+        qss = QSS.replace(f'"{UI_FONT_FAMILY}", ', "")
     try:
         from PySide6.QtGui import QFont
 
         app.setFont(QFont(family, 10))
     except Exception:                             # noqa: BLE001
         pass
-    app.setStyleSheet(qss + platform_qss())
+    combined = qss + platform_qss()
+    if CHECK_ICON:
+        combined = combined.replace("__CHECK_ICON__", CHECK_ICON.replace("\\", "/"))
+    app.setStyleSheet(combined)
     return family

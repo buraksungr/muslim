@@ -296,8 +296,8 @@ def _run_gui() -> int:
 
     from muslim_studio import APP_NAME, APP_VERSION
     from muslim_studio.config import ASSETS_DIR
+    from muslim_studio.ui import theme
     from muslim_studio.ui.main_window import MainWindow
-    from muslim_studio.ui.theme import QSS
 
     QApplication.setAttribute(Qt.AA_DontUseNativeMenuBar, False)
     app = QApplication(sys.argv)
@@ -308,7 +308,9 @@ def _run_gui() -> int:
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
     check_icon = (ASSETS_DIR / "check.png").as_posix()
-    app.setStyleSheet(QSS.replace("__CHECK_ICON__", check_icon))
+    # Gömülü Inter fontu + Apple tarzı tema (tek vurgu: altın)
+    theme.CHECK_ICON = check_icon
+    theme.apply(app)
 
     window = MainWindow()
     window.show()
