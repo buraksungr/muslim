@@ -282,6 +282,8 @@ Nadiren gereken ayarlar **Gelişmiş** açılır grubunun altında.
   İçerik (metin/arka plan/hareket/ses) değişmediyse **önbellekten anında** açılır
   (`%APPDATA%\MuslimStudio\cache\preview\`). Qt Multimedia arka ucu yoksa
   önizleme **sistem oynatıcısıyla** açılır ve nedeni yazılır.
+* **Kalite ve önbellek**: *Ayarlar → Önizleme ve önbellek* → **Hızlı (360×640)** /
+  **Dengeli (540×960)** / **Keskin (720×1280)** ve **önbelleği temizle**.
 * **An kaydırıcısı**: **Kare** sekmesindeki karenin videonun %'si.
 * **♪ düğmesi**: müziği ayrıca çalar (müzik bölümünün ön dinlemesi).
 * **Render**: tek düğme. İlerleme çubuğu + **İptal**; bitince **Klasörde göster**.

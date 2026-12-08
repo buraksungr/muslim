@@ -103,7 +103,7 @@ DEFAULT_SETTINGS: dict = {
     "default_duration": 17,
     # --- Görünüm ---
     "window_geometry": "",
-    "preview_quality": "medium",
+    "preview_quality": "standard",   # fast | standard | sharp (video proxy)
 }
 
 

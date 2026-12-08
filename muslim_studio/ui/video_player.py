@@ -35,7 +35,6 @@ def qt_multimedia_available() -> tuple[bool, str]:
     """Qt Multimedia import edilebiliyor mu? (paketleme hatasını raporlar)"""
     try:
         from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer  # noqa: F401
-        from PySide6.QtMultimediaWidgets import QVideoWidget  # noqa: F401
     except Exception as exc:                      # noqa: BLE001
         return False, f"{type(exc).__name__}: {exc}"
     return True, ""
@@ -119,9 +118,12 @@ class VideoPreviewPlayer(QWidget):
         self._path: Path | None = None
         self._duration = 0.0
         self._available, self._reason = qt_multimedia_available()
+        # Oyuncu **tembel** kurulur: pencere açılışında ses aygıtı/arka uç
+        # yoklamak (özellikle başsız CI'da) gereksiz risk yaratıyor.
         self._player = None
         self._audio = None
         self._sink = None
+        self._initialized = False
         self._external = False
         self._user_seek = False
 
@@ -187,21 +189,38 @@ class VideoPreviewPlayer(QWidget):
         self.warning.setVisible(False)
         layout.addWidget(self.warning)
 
-        if self._available:
-            self._init_qt()
-        else:
+        if not self._available:
             self.status.setText("Uygulama içi oynatıcı kullanılamıyor; önizleme "
                                 "sistem oynatıcısıyla açılır.")
 
     # ------------------------------------------------------------------ #
+    def _ensure_player(self) -> None:
+        """Oynatıcıyı ilk kullanımda kurar (bir kez)."""
+        if self._initialized or not self._available:
+            return
+        self._initialized = True
+        self._init_qt()
+
     def _init_qt(self) -> None:
         try:
             from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
             self._player = QMediaPlayer(self)
-            self._audio = QAudioOutput(self)
-            self._audio.setVolume(0.9)
-            self._player.setAudioOutput(self._audio)
+            # Ses aygıtı yoksa QAudioOutput oluşturmayız: bazı sürücülerde
+            # çıkışta çökme sebebi. Video yine oynar, ses sessiz kalır.
+            try:
+                from PySide6.QtMultimedia import QMediaDevices
+
+                has_output = not QMediaDevices.defaultAudioOutput().isNull()
+            except Exception:                     # noqa: BLE001
+                has_output = False
+            if has_output:
+                self._audio = QAudioOutput(self)
+                self._audio.setVolume(0.9)
+                self._player.setAudioOutput(self._audio)
+            else:
+                self.mute_btn.setEnabled(False)
+                self.mute_btn.setToolTip("Bu sistemde ses çıkışı yok")
             self._sink = QVideoSink(self)
             self._player.setVideoSink(self._sink)
             self._sink.videoFrameChanged.connect(self._on_frame)
@@ -243,6 +262,7 @@ class VideoPreviewPlayer(QWidget):
         self._duration = float(duration or self._duration or 0.0)
         self.warning.setVisible(False)
         self.status.setText("Önizleme hazır · %s" % path.name)
+        self._ensure_player()
         if self._player is not None:
             self._player.stop()
             self._player.setSource(QUrl.fromLocalFile(str(path)))
@@ -287,6 +307,7 @@ class VideoPreviewPlayer(QWidget):
 
     # ------------------------------------------------------------------ #
     def play(self) -> bool:
+        self._ensure_player()
         if self._player is None:
             if self._path is not None:
                 self._open_external(self._path)
