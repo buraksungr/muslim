@@ -171,6 +171,24 @@ def run_selftest(with_gui: bool = False) -> int:
             ok = False
             _out(f" ✗ {mod} eksik")
 
+    # --- Müzik: yerleşik üretici (offline) ve kütüphane erişilebilir mi? ---
+    try:
+        import numpy as np
+
+        from shorts_studio.core.music_builtin import generate_music
+        from shorts_studio.core.music_library import music_dir
+        from shorts_studio.core.music_model import MAQAMS, MusicSpec
+
+        audio, sr = generate_music(MusicSpec(seed=1), 0.5)
+        quiet = bool(np.isfinite(audio).all()) and audio.shape[1] == 2
+        _out(f" {'✓' if quiet else '✗'} Müzik üreticisi: {audio.shape[0]} örnek @ {sr} Hz, "
+             f"{len(MAQAMS)} makam")
+        ok = ok and quiet
+        _out(f" ✓ Müzik kütüphanesi: {music_dir()}")
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        _out(f" ✗ Müzik üreticisi çalışmadı: {exc}")
+
     # --- Opsiyonel: Qt platform eklentisi gerçekten yükleniyor mu? ---
     if with_gui:
         gui_ok, detail = _check_qt_offscreen()

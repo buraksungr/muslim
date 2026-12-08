@@ -21,7 +21,7 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[ShortsStudio-Setup-1.0.1.exe](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-Setup-1.0.1.exe)**
+1. **[ShortsStudio-Setup-1.0.3.exe](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-Setup-1.0.3.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
    (`%LOCALAPPDATA%\Programs\ShortsStudio`).
@@ -62,7 +62,8 @@ Sorun mu var? Günlük dosyası: `%LOCALAPPDATA%\ShortsStudio\logs\app.log`
 | Hareket | Ken Burns (1.00 → 1.07, ease-in-out, çok hafif kayma), fener ışıması, toz parçacıkları, vinyet, film grain |
 | Yazı | Daktilo efekti (harf başına ~0,15 sn fade-in), süs çizgileri, yarı saydam panel, gölge, imleç |
 | Font | Gömülü OFL serif: **EB Garamond**, **Cormorant Garamond** — Türkçe `İ ı ş ğ ç ö ü â î û` tam destek |
-| Ses | Opsiyonel ambiyans/müzik, 1 sn fade-in/out, döngü, ses düzeyi |
+| Ses | Opsiyonel ambiyans + müzik kanalı (AAC 192k/48 kHz), 1 sn fade-in / 1,5 sn fade-out, ses düzeyi |
+| Müzik | (a) **yerleşik üretici** (offline, telifsiz, 6 makam, sözsüz) <br> (b) **Lyria RealTime** (deneysel, mevcut Gemini anahtarı) <br> (c) kütüphane / kendi dosyanız <br> (d) müzik yok — hepsi video süresine tam oturur |
 | İçerik | `api.alquran.cloud` üzerinden **anahtarsız** Türkçe meal (kutsal metin asla LLM'e üretilmez) |
 | Meta veri | Opsiyonel Gemini ile başlık/açıklama/hashtag ve arka plan prompt varyasyonu |
 | Üretim | Kuyruk (toplu render), iptal, canlı önizleme, ilerleme çubuğu, günlük |
@@ -181,6 +182,15 @@ iyi olur.
 Kullanım alanları: YouTube **başlık / açıklama / hashtag** önerisi ve **arka plan prompt
 varyasyonları**. **Kutsal metin üretmez**; ayetler yalnızca `api.alquran.cloud`'dan gelir.
 
+**Model adı artık sabit değil:** uygulama `models` uç noktasından anahtarınızın
+erişebildiği modelleri listeler, en uygun **kararlı `flash`** modelini otomatik seçer
+ve Ayarlar'da “Seçili model” olarak gösterir. Google bir modeli emekliye ayırırsa
+(“Model bulunamadı”) uygulama listeyi yeniler ve **sıradaki uygun modele geçer**;
+429'da “ücretsiz günlük kota doldu” mesajı verir. İsterseniz *Modeli elle değiştir*
+ile listeden başka bir model seçebilirsiniz (`config.json` → `gemini_model`).
+Aynı şekilde Cloudflare görsel modeli de Ayarlar'dan değiştirilebilir
+(`cloudflare_model`).
+
 ### 4.3 api.alquran.cloud (anahtarsız)
 
 Sure/ayet diyaloğu sure numarası (1–114), Türkçe meal sürümü ve ayet aralığı seçtirir;
@@ -230,6 +240,35 @@ meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
 Font, ağırlık, metin ve süs renkleri, başlık/alt başlık/metin boyutları, konum
 (sağ/orta/sol) ve hizalama, panel/gölge/süs/imleç anahtarları, panel yoğunluğu ve
 “yazı bitiş anı” (%50–90, varsayılan %75).
+
+### 4 · Müzik
+
+Her video için ayrı müzik. Dört mod:
+
+| Mod | Ne yapar | Not |
+|---|---|---|
+| **Yerleşik üretici** (varsayılan) | NumPy ile sentez: ney benzeri solo + drone (karar & beşli) + hafif def/bendir + uzun yumuşak yankı | **İnternetsiz**, telifsiz; 6 makam, karar seçilebilir, seed ile tekrarlanabilir |
+| **Lyria RealTime** | Google'ın gerçek zamanlı müzik modeli; ağırlıklı prompt ile üretir | **Deneysel**; mevcut Gemini anahtarını kullanır, ek anahtar/ücret gerekmez; erişim yoksa otomatik yerleşik üreticiye düşer |
+| **Kütüphane / kendi dosyanız** | `%APPDATA%\ShortsStudio\music\` altındaki müzikler (mp3, wav, ogg, m4a) | Kütüphaneye kopyalanır, kırpılır/döngüye alınır |
+| **Müzik yok** | Sessiz video | — |
+
+* **Makamlar**: Hicaz, Rast, Hüseyni, Uşşak, Nihavend, Segâh — perdeler **cent**
+  cinsinden tanımlıdır; dörtte bir sesler (koma) korunur, 12-TET'e yuvarlanmaz.
+* **Duygu**: Sakin / Hüzünlü / Aydınlık — tempo, nota yoğunluğu ve oktavı değiştirir.
+* **Tohum (seed)**: aynı tohum = aynı müzik. “Rastgele” ile yeni varyasyon.
+* **Müzik üret** → üretir, kütüphaneye kaydeder, **▶ Ön dinle** ile dinlersiniz.
+* **Ses düzeyi**: varsayılan **%22** — yazıyı ve atmosferi bastırmaz. FFmpeg
+  tarafında AAC **192 kbps / 48 kHz** olarak mevcut ambiyansla aynı kanala harmanlanır
+  (yumuşak limiter; kırpma yok).
+* Süre her zaman **tam video süresi**: 1 sn fade-in, 1,5 sn fade-out; kısa
+  dosyalarda eşit güçte olmayan (doğrusal) çapraz geçişle **duyulmayan dikiş**.
+* Video yanındaki `.txt` dosyasına `Müzik: yerleşik üretim (telifsiz) — Hicaz, seed 42`
+  gibi kaynak satırı yazılır.
+* Müzik **tamamen enstrümantaldir** (sözsüz). Kendi dosyanızı kullanırsanız **telif
+  sorumluluğu size aittir**; yalnızca hakkına sahip olduğunuz kayıtları ekleyin.
+
+> Lyria isteğe bağlıdır: `pip install google-genai`. Kurulmazsa uygulama sorunsuz
+> çalışır, yalnızca yerleşik üretici görünür.
 
 ---
 
@@ -300,7 +339,7 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.0.1`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `ShortsStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.0.3`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `ShortsStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
@@ -315,9 +354,9 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM shorts_studio/__init__.py içinde APP_VERSION = "1.0.2"
-git tag v1.0.2
-git push origin v1.0.2
+REM shorts_studio/__init__.py içinde APP_VERSION = "1.0.3"
+git tag v1.0.3
+git push origin v1.0.3
 ```
 
 CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
@@ -338,10 +377,10 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.1 installer\ShortsStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.3 installer\ShortsStudio.iss
 ```
 
-Çıktı: `installer\out\ShortsStudio-Setup-1.0.1.exe`
+Çıktı: `installer\out\ShortsStudio-Setup-1.0.3.exe`
 
 Kurulum betiği (`installer/ShortsStudio.iss`) özellikleri: yönetici izni gerekmez
 (`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\ShortsStudio`,
@@ -362,15 +401,20 @@ shorts_studio/
 │   ├── text.py            # düzen (layout), panel/süs, daktilo birleştirme
 │   ├── effects.py         # Ken Burns, glow, toz, vinyet, grain, blur-fill
 │   ├── renderer.py        # render hattı + önizleme karesi
-│   ├── writer.py          # FFmpeg süreç yönetimi (stdin'e RGB pipe)
-│   └── audio.py           # ses filtresi + doğrulama
+│   ├── writer.py          # FFmpeg süreç yönetimi (stdin'e RGB pipe) + ses harmanı
+│   ├── audio.py           # ses filtresi + doğrulama
+│   ├── music_model.py     # makam/perde (cent), duygu, MusicSpec
+│   ├── music_builtin.py   # yerleşik müzik sentezi (NumPy, offline)
+│   ├── music_library.py   # müzik kütüphanesi + WAV yazımı
+│   └── music_audio.py     # fade / süreye uydurma / döngü dikişi
 ├── backgrounds/
 │   ├── procedural.py      # internetsiz arka plan ressamı
 │   └── store.py           # backgrounds/ kütüphanesi (kaydet/listele/sil)
 ├── services/
 │   ├── cloudflare.py      # Workers AI (FLUX schnell) istemcisi
 │   ├── quran.py           # api.alquran.cloud Türkçe meal
-│   └── gemini.py          # yalnızca meta veri / prompt varyasyonu
+│   ├── gemini.py          # model keşfi + meta veri / prompt varyasyonu
+│   └── lyria.py           # Lyria RealTime (deneysel, opsiyonel SDK)
 └── ui/
     ├── theme.py           # koyu kehribar QSS teması
     ├── workers.py         # QThread: RenderWorker, QueueWorker, FunctionWorker
@@ -402,13 +446,23 @@ metin ~8 ms · vinyet 0,8 ms · grain 0,9 ms → **~13–20 ms/kare**.
 ```bat
 pip install -r requirements-dev.txt
 python -m pytest -m "not slow"    # hızlı: model, düzen, font, efektler (~15 sn)
-python -m pytest                  # tümü: gerçek MP4 kodlama, iptal, ses (~35 sn)
+python -m pytest                  # tümü: gerçek MP4 kodlama, iptal, ses, müzik (~50 sn)
 ```
 
 Kapsananlar: Türkçe slug/glifler (`İnşirah`, `İıŞşĞğÇçÖöÜüÂâÎû`), satır sarma,
 daktilo zamanlamasının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktısı
 (H.264/yuv420p/1080×1920/30 fps), iptalde yarım dosya bırakmama, ses fade'leri
 (RMS ölçümü), AI anahtarı yokken prosedürel yedeğe düşme.
+
+Müzik ve model testleri (v1.0.3): üretilen müziğin **tam süre**, stereo, NaN/kırpma
+içermemesi; aynı seed → bit düzeyinde aynı çıktı; **altı makamın** hepsi; perdelerin
+12-TET'e yuvarlanmamış olması (ör. Segâh 113,2 cent); fade uçlarının sessizliği ve
+döngü dikişinde sıçrama olmaması; **gerçek MP4'te** ffprobe ile `Audio: aac, 48000 Hz,
+stereo ≈192 kb/s` ve `Duration: 00:00:XX.00` doğrulaması; müzik yoksa ses akışı
+oluşmaması; ambiyans + müzik harmanının tek AAC kanalında birleşmesi; eski (şema 1)
+projelerin `music` alanı olmadan açılması. Gemini tarafında sahte API yanıtlarıyla
+model sıralaması, sayfalama, **emekli modelde 404 → sıradaki modele geçiş**, 429 kota
+ve 401 anahtar mesajları test edilir.
 
 ---
 

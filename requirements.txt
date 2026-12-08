@@ -15,3 +15,8 @@ numpy>=1.24
 opencv-python-headless>=4.8
 imageio-ffmpeg>=0.4.9
 requests>=2.31
+
+# İsteğe bağlı (OPSİYONEL): Lyria RealTime ile yapay zekâ müziği.
+# Kurulmazsa uygulama yine çalışır; "4 · Müzik" sekmesinde yerleşik üretici
+# (internetsiz, telifsiz) kullanılır. Ayrı API anahtarı gerekmez.
+# google-genai>=1.52.0

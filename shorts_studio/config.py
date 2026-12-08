@@ -85,7 +85,10 @@ DEFAULT_SETTINGS: dict = {
     # --- API anahtarları (asla kodda sabit değil) ---
     "cloudflare_account_id": "",
     "cloudflare_api_token": "",
+    # Model adları koda sabitlenmez; boş bırakılırsa otomatik seçilir.
+    "cloudflare_model": "",          # boş → flux-1-schnell
     "gemini_api_key": "",
+    "gemini_model": "",              # boş → modeller listesinden otomatik seçim
     # --- Yollar ---
     "output_dir": str(default_output_dir()),
     "last_project_dir": "",

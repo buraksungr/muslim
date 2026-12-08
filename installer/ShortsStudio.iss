@@ -2,7 +2,7 @@
 ;  Shorts Studio — Inno Setup kurulum betiği
 ;
 ;  Derleme (CI veya yerel):
-;    ISCC.exe /DAppVersion=1.0.1 installer\ShortsStudio.iss
+;    ISCC.exe /DAppVersion=1.0.3 installer\ShortsStudio.iss
 ;
 ;  Girdi: dist\ShortsStudio\  (PyInstaller tek klasör çıktısı, _internal dahil)
 ;  Çıktı: installer\out\ShortsStudio-Setup-<sürüm>.exe
@@ -16,7 +16,7 @@
 ; ===========================================================================
 
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.0.3"
 #endif
 
 #define AppName        "Shorts Studio"

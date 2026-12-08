@@ -17,8 +17,9 @@ AUDIO_EXTENSIONS = {
 #   atrim   : video süresine kırp
 #   afade   : 1 sn fade-in / fade-out
 #   asetpts : zaman damgalarını yeniden üret (döngülü kaynakta şart)
+# {index} = ses girişinin FFmpeg indeksi (müzik varsa ambiyans 1, müzik 2 olur)
 AUDIO_PIPELINE = (
-    "[1:a]volume={volume},"
+    "[{index}:a]volume={volume},"
     "atrim=0:{duration},"
     "afade=t=in:st=0:d={fade_in},"
     "afade=t=out:st={fade_out_start}:d={fade_out},"

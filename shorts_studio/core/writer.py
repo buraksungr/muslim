@@ -104,6 +104,9 @@ class EncodeOptions:
     audio_fade_in: float = 1.0
     audio_fade_out: float = 1.0
     audio_loop: bool = True
+    #: Hazırlanmış müzik WAV'ı (süre/fade Python tarafında uygulanmış)
+    music_path: str = ""
+    music_volume: float = 0.22
     threads: int = 0
 
 
@@ -139,7 +142,7 @@ class VideoWriter:
         self.warnings: list[str] = []
 
     # ------------------------------------------------------------------ #
-    def _build_command(self, with_audio: bool) -> list[str]:
+    def _build_command(self, with_audio: bool, has_music: bool | None = None) -> list[str]:
         o = self.opts
         cmd = [
             _ffmpeg_exe(), "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
@@ -147,19 +150,57 @@ class VideoWriter:
             "-s", f"{o.width}x{o.height}", "-r", str(o.fps),
             "-i", "pipe:0",
         ]
+        with_music = (has_music if has_music is not None
+                      else bool(o.music_path) and Path(o.music_path).is_file())
         if with_audio:
             if o.audio_loop:
                 cmd += ["-stream_loop", "-1"]
             cmd += ["-i", o.audio_path]
+        if with_music:
+            cmd += ["-i", o.music_path]
         cmd += ["-map", "0:v:0"]
+
+        # Ses girişlerinin indeksi: 1 = ambiyans (varsa), sonra müzik
+        next_index = 1
+        ambience_index = None
         if with_audio:
+            ambience_index = next_index
+            next_index += 1
+        music_index = next_index if with_music else None
+
+        if with_audio and with_music and ambience_index is not None:
+            # Ambiyans + müzik harmanı: yumuşak limiter ile klip yok
+            fade_out_start = max(0.0, o.duration - o.audio_fade_out)
+            pipeline = (
+                AUDIO_PIPELINE.format(
+                    index=ambience_index,
+                    volume=f"{o.audio_volume:.3f}", duration=f"{o.duration:.3f}",
+                    fade_in=f"{min(o.audio_fade_in, o.duration):.3f}",
+                    fade_out_start=f"{fade_out_start:.3f}",
+                    fade_out=f"{min(o.audio_fade_out, o.duration):.3f}",
+                ).replace("[aout]", "[amb]")
+                + f";[{music_index}:a]volume={o.music_volume:.3f},"
+                  f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[mus];"
+                  f"[amb][mus]amix=inputs=2:duration=first:dropout_transition=0:"
+                  f"normalize=0,alimiter=limit=0.95,"
+                  f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[aout]"
+            )
+        elif with_music and music_index is not None:
+            # Yalnızca müzik: süre/fade hazır WAV'da; burada ses seviyesi
+            pipeline = (
+                f"[{music_index}:a]volume={o.music_volume:.3f},"
+                f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[aout]"
+            )
+        else:
             fade_out_start = max(0.0, o.duration - o.audio_fade_out)
             pipeline = AUDIO_PIPELINE.format(
+                index=ambience_index or 1,
                 volume=f"{o.audio_volume:.3f}", duration=f"{o.duration:.3f}",
                 fade_in=f"{min(o.audio_fade_in, o.duration):.3f}",
                 fade_out_start=f"{fade_out_start:.3f}",
                 fade_out=f"{min(o.audio_fade_out, o.duration):.3f}",
             )
+        if with_audio or with_music:
             cmd += ["-filter_complex", pipeline, "-map", "[aout]",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
         cmd += [
@@ -173,8 +214,8 @@ class VideoWriter:
         cmd += [str(self.output)]
         return cmd
 
-    def _spawn(self, with_audio: bool) -> subprocess.Popen:
-        cmd = self._build_command(with_audio)
+    def _spawn(self, with_audio: bool, has_music: bool = False) -> subprocess.Popen:
+        cmd = self._build_command(with_audio, has_music)
         self._stderr_tail = []
         proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -198,13 +239,15 @@ class VideoWriter:
     def start(self) -> None:
         self.output.parent.mkdir(parents=True, exist_ok=True)
         want_audio = is_audio_file(self.opts.audio_path)
+        has_music = bool(self.opts.music_path) and Path(self.opts.music_path).is_file()
         if want_audio:
             ok, message = probe_audio(self.opts.audio_path)
             if not ok:
                 self.warnings.append(f"Ses eklenmedi: {message}")
                 want_audio = False
-        self.proc = self._spawn(want_audio)
-        self.audio_used = want_audio
+        # Müzik varsa ses kanalı müzikle açılır
+        self.proc = self._spawn(want_audio, has_music)
+        self.audio_used = want_audio or has_music
 
     def write(self, frame) -> None:
         if self.proc is None or self.proc.stdin is None:
