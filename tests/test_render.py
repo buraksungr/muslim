@@ -287,6 +287,52 @@ def test_spec_declares_ffmpeg_and_fonts() -> None:
     assert "console=False" in spec
 
 
+def test_spec_is_pyinstaller6_compatible() -> None:
+    """PyInstaller 6 ``cipher``/``win_no_prefer_redirects`` verilirse derlemeyi durdurur."""
+    spec = (ROOT / "shorts_studio.spec").read_text(encoding="utf-8")
+    # Yorumları çıkar: "cipher" yalnızca açıklamada geçebilir, kodda geçmemeli
+    code = "\n".join(
+        line.split("#", 1)[0] for line in spec.splitlines()
+    )
+    for banned in ("cipher=", "cipher =", "win_no_prefer_redirects=False",
+                   "win_private_assemblies=False"):
+        assert banned not in code, f"spec PyInstaller 6'da patlar: {banned}"
+    # dist/ derleme ÖNCESİ var olmaz: spec içinde dist doğrulaması olmamalı
+    assert "dist" not in code and "raise SystemExit" not in code
+
+
+def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
+    """tools/verify_bundle.py eksikleri yakalamalı (CI'da erken hata)."""
+    import subprocess
+    import sys
+
+    script = ROOT / "tools" / "verify_bundle.py"
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "ShortsStudio.exe").write_bytes(b"x")
+    proc = subprocess.run([sys.executable, str(script), str(dist)],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 1
+    assert "FFmpeg" in proc.stderr and "qwindows" in proc.stderr
+
+    # Şimdi tüm parçaları yerleştir → geçmeli
+    import shutil
+
+    (dist / "assets" / "fonts").mkdir(parents=True)
+    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
+        shutil.copy(ROOT / "assets" / "fonts" / f, dist / "assets" / "fonts" / f)
+    shutil.copy(ROOT / "assets" / "icon.png", dist / "assets" / "icon.png")
+    shutil.copy(ROOT / "assets" / "check.png", dist / "assets" / "check.png")
+    (dist / "imageio_ffmpeg" / "binaries").mkdir(parents=True)
+    (dist / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64.exe").write_bytes(b"x")
+    (dist / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
+    (dist / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    proc = subprocess.run([sys.executable, str(script), str(dist)],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    assert "doğrulandı" in proc.stdout
+
+
 def test_workflow_contract() -> None:
     """release.yml temel gereksinimleri karşılamalı (tag tetiği, windows, artifact, release)."""
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -310,6 +356,7 @@ def test_bat_has_no_blocking_pause_in_ci() -> None:
     """build_windows.bat CI modunda pause yapmamalı; her pause koşullu olmalı."""
     bat = (ROOT / "build_windows.bat").read_text(encoding="utf-8", errors="replace")
     assert "/ci" in bat.lower()
+    assert "verify_bundle.py" in bat
     for line in bat.splitlines():
         stripped = line.strip().lower()
         if stripped.startswith("rem ") or stripped.startswith("::"):

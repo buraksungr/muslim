@@ -22,7 +22,8 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 ROOT = Path(os.path.abspath(os.getcwd()))
-block_cipher = None
+# NOT: ``cipher`` PyInstaller 6'da kaldırıldı; "cipher=None" bile hata verir.
+# Bu yüzden cipher hiçbir yerde kullanılmıyor.
 
 datas = [
     ("assets/fonts", "assets/fonts"),
@@ -60,6 +61,26 @@ except Exception:
     pass
 
 # --- Qt eklentileri (qwindows / offscreen / stiller / görüntü formatları) ------
+# --- PyInstaller sürüm uyumluluğu -------------------------------------------
+# PyInstaller >= 6 bu iki anahtarı KALDIRDI ve verilirse hata veriyor; <= 5 ise
+# kabul ediyor. Sürüme göre koşullu ekliyoruz.
+def _analysis_accepts(name: str) -> bool:
+    try:
+        import inspect
+
+        from PyInstaller.building.build_main import Analysis
+
+        return name in inspect.signature(Analysis.__init__).parameters
+    except Exception:  # pragma: no cover
+        return False
+
+
+SPEC_COMPAT = {}
+if _analysis_accepts("win_no_prefer_redirects"):
+    SPEC_COMPAT["win_no_prefer_redirects"] = False
+if _analysis_accepts("win_private_assemblies"):
+    SPEC_COMPAT["win_private_assemblies"] = False
+
 hiddenimports = [
     "PIL._tkinter_finder",
     "imageio_ffmpeg",
@@ -95,12 +116,11 @@ a = Analysis(
         "PySide6.QtBluetooth", "PySide6.QtSql", "PySide6.QtTest",
         "PySide6.Qt3DCore", "PySide6.Qt3DRender",
     ],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
+    # PyInstaller 4-5 uyumluluğu için yalnızca destekleniyorsa eklenir
+    **SPEC_COMPAT,
     noarchive=False,
 )
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure, a.zipped_data)
 
 exe = EXE(
     pyz,
@@ -131,20 +151,8 @@ coll = COLLECT(
     name="ShortsStudio",
 )
 
-# --- Paket sonrası doğrulama (spec içinden, CI'da erken hata) ------------------
-_dist = ROOT / "dist" / "ShortsStudio"
-_required = [
-    _dist / "ShortsStudio.exe",
-    _dist / "assets" / "fonts" / "EBGaramond-Regular.ttf",
-    _dist / "assets" / "fonts" / "CormorantGaramond-Regular.ttf",
-    _dist / "assets" / "icon.png",
-]
-_missing = [str(p) for p in _required if not p.exists()]
-_ffmpeg_present = any((_dist / "imageio_ffmpeg" / "binaries").glob("ffmpeg*")) \
-    or any(_dist.rglob("ffmpeg*.exe"))
-if _missing:
-    raise SystemExit(f"[spec] HATA: pakette eksik dosyalar: {_missing}")
-if not _ffmpeg_present:
-    raise SystemExit("[spec] HATA: FFmpeg ikilisi pakete girmemis "
-                     "(imageio-ffmpeg kurulu mu?)")
-print("[spec] Paket doğrulandı: exe + fontlar + FFmpeg mevcut.")
+# NOT: Paket içeriği doğrulaması BURADA YAPILMAZ.
+# Spec dosyası, derleme başlamadan ÖNCE değerlendirilir; dist/ o an henüz oluşmamıştır.
+# Doğrulama derleme bittikten sonra yapılır:
+#   * build_windows.bat  → exe + fontlar + FFmpeg + qwindows.dll kontrolü, smoke test
+#   * .github/workflows/release.yml → aynı kontroller + exe --selftest

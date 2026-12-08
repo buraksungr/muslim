@@ -44,8 +44,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pytest pyinstaller
+          python -m pip install -r requirements-dev.txt   # testler + PyInstaller 6.x pinli
           python -m pip list --format=columns | Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pyinstaller|pytest"
 
       - name: FFmpeg ikilisini indir (imageio-ffmpeg)
@@ -67,21 +66,13 @@ jobs:
         shell: cmd
         run: build_windows.bat /ci
 
-      - name: Paket içeriğini doğrula (exe + FFmpeg + fontlar)
+      - name: Paket içeriğini doğrula (exe + FFmpeg + fontlar + Qt)
         shell: pwsh
         run: |
+          python tools/verify_bundle.py "dist\$env:APP_NAME"
           $dist = "dist\$env:APP_NAME"
-          if (-not (Test-Path "$dist\$env:APP_NAME.exe")) { throw "ShortsStudio.exe bulunamadı" }
-          $ffmpeg = Get-ChildItem -Path $dist -Recurse -Filter "ffmpeg*.exe" -ErrorAction SilentlyContinue
-          if (-not $ffmpeg) { throw "FFmpeg ikilisi pakette yok" }
-          $fonts = @("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf")
-          foreach ($f in $fonts) {
-            if (-not (Test-Path "$dist\assets\fonts\$f")) { throw "Font eksik: $f" }
-          }
-          $plugins = Get-ChildItem -Path $dist -Recurse -Filter "qwindows.dll" -ErrorAction SilentlyContinue
-          if (-not $plugins) { throw "Qt platform eklentisi (qwindows.dll) pakette yok" }
-          Write-Host "FFmpeg: $($ffmpeg[0].FullName)"
-          Write-Host "Boyut: $([math]::Round((Get-ChildItem $dist -Recurse | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
+          $mb = [math]::Round((Get-ChildItem $dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          Write-Host "Paket boyutu: $mb MB"
 
       - name: "Smoke test: ShortsStudio.exe --selftest (0 ile bitmeli)"
         shell: pwsh
@@ -120,14 +111,16 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Smoke test günlüğünü artifact'a ekle
+      - name: Derleme + smoke test günlüklerini artifact'a ekle
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-test-logs
+          name: build-logs
           path: |
             smoke.log
             build/selftest.log
+            build/ShortsStudio/warn-ShortsStudio.txt
+            build/ShortsStudio/xref-ShortsStudio.html
           if-no-files-found: ignore
           retention-days: 14
 
