@@ -271,6 +271,42 @@ def test_selftest_module_runs_as_script() -> None:
     assert "Shorts Studio" in proc.stdout
 
 
+def test_selftest_reports_ascii_marker(tmp_path) -> None:
+    """Kodlamadan bağımsız sonuç işareti (Windows cp1252 konsolu) ve --log dosyası."""
+    import subprocess
+    import sys
+
+    log = tmp_path / "selftest.log"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "launcher.py"), "--selftest", "--log", str(log)],
+        capture_output=True, text=True, timeout=180,
+        encoding="cp1252", errors="replace",     # çocuk süreç cp1252 yazıyor
+        env={**os.environ, "SHORTS_STUDIO_HOME": str(tmp_path / "home"),
+             "PYTHONIOENCODING": "cp1252"},   # Windows konsolunu taklit et
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "SELFTEST_RESULT=PASS" in proc.stdout
+    assert "SELFTEST_RESULT=PASS" in log.read_text(encoding="utf-8")
+
+
+def test_verify_bundle_is_encoding_safe(tmp_path) -> None:
+    """cp1252 konsolunda Türkçe çıktı UnicodeEncodeError vermemeli (CI'da patladı)."""
+    import subprocess
+    import sys
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(dist)],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+    )
+    assert proc.returncode == 1                       # eksikler var → 1
+    assert "UnicodeEncodeError" not in proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert "FFmpeg" in proc.stderr and "qwindows" in proc.stderr
+
+
 def test_resolve_ffmpeg_finds_binary() -> None:
     from shorts_studio.core.writer import resolve_ffmpeg
 

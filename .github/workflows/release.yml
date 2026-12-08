@@ -14,6 +14,10 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.11"
+  # Windows konsolu varsayılan olarak cp1252 kullanır; Türkçe karakterler
+  # UnicodeEncodeError verir. Tüm adımlarda UTF-8.
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
   APP_NAME: ShortsStudio
   ZIP_NAME: ShortsStudio-windows-x64.zip
 
@@ -93,24 +97,27 @@ jobs:
       - name: Paket içeriğini doğrula (exe + FFmpeg + fontlar + Qt)
         shell: pwsh
         run: |
-          python tools/verify_bundle.py "dist\$env:APP_NAME"
-          $dist = "dist\$env:APP_NAME"
+          python tools/verify_bundle.py "dist\${env:APP_NAME}"
+          $dist = "dist\${env:APP_NAME}"
           $mb = [math]::Round((Get-ChildItem $dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           Write-Host "Paket boyutu: $mb MB"
 
       - name: "Smoke test: ShortsStudio.exe --selftest (0 ile bitmeli)"
         shell: pwsh
         run: |
-          $exe = "dist\$env:APP_NAME\$env:APP_NAME.exe"
-          # console=False olduğu için çıktı dosyaya alınır
-          & $exe --selftest --with-gui *> smoke.log
+          $exe = "dist\${env:APP_NAME}\${env:APP_NAME}.exe"
+          # console=False exe: konsol çıktısına güvenmek yerine --log ile dosyaya yazdır
+          & $exe --selftest --with-gui --log selftest-exe.log
           $code = $LASTEXITCODE
-          Get-Content smoke.log
+          if (Test-Path selftest-exe.log) { Get-Content selftest-exe.log -Encoding utf8 }
           Write-Host "EXIT_CODE=$code"
           if ($code -ne 0) { throw "Smoke test başarısız (çıkış kodu $code)" }
-          $log = Get-Content smoke.log -Raw
-          if ($log -notmatch "TÜM KONTROLLER GEÇTİ") { throw "Selftest çıktısında başarı satırı yok" }
-          if ($log -notmatch "FFmpeg") { throw "Selftest FFmpeg satırı içermiyor" }
+          if (-not (Test-Path selftest-exe.log)) { throw "exe --log dosyası oluşturmadı" }
+          $log = Get-Content selftest-exe.log -Raw -Encoding utf8
+          if ($log -notmatch "SELFTEST_RESULT=PASS") { throw "Selftest PASS işareti yok" }
+          foreach ($needle in @("FFmpeg", "Font", "Qt aray")) {
+            if ($log -notmatch $needle) { throw "Selftest çıktısında '$needle' satırı yok" }
+          }
           if ($log -notmatch "İnşirah") { throw "Selftest Türkçe glif testi içermiyor" }
 
       - name: dist\ShortsStudio klasörünü zip'le
@@ -142,6 +149,7 @@ jobs:
           name: build-logs
           path: |
             smoke.log
+            selftest-exe.log
             build/selftest.log
             build/ShortsStudio/warn-ShortsStudio.txt
             build/ShortsStudio/xref-ShortsStudio.html

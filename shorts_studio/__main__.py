@@ -26,18 +26,48 @@ if __package__ in (None, ""):
         sys.path.insert(0, _ROOT)
 
 
-def _out(message: str = "") -> None:
-    """Konsol yoksa (GUI .exe) sessizce yut; varsa yaz."""
-    stream = sys.stdout
-    if stream is None:
-        return
+# Türkçe harflerin ASCII karşılıkları: Windows konsolu cp1252/cp437 ise
+# çıktı yine okunabilir olur (UnicodeEncodeError yerine).
+_TR_ASCII = str.maketrans({
+    "ç": "c", "Ç": "C", "ğ": "g", "Ğ": "G", "ı": "i", "İ": "I",
+    "ö": "o", "Ö": "O", "ş": "s", "Ş": "S", "ü": "u", "Ü": "U",
+    "â": "a", "Â": "A", "î": "i", "Î": "I", "û": "u", "Û": "U",
+    "—": "-", "–": "-", "→": "->", "✓": "[OK]", "✗": "[X]", "×": "x",
+})
+
+
+def _write_safe(stream, message: str) -> None:
+    """Kodlama desteklemiyorsa önce ASCII'ye sadeleştirip yazar."""
     try:
         stream.write(message + "\n")
         stream.flush()
-    except (OSError, ValueError, UnicodeEncodeError):
-        # Konsol kodlaması Türkçe karakterleri desteklemiyorsa
+        return
+    except (UnicodeEncodeError, ValueError):
+        pass
+    except OSError:
+        return
+    try:
+        stream.write(message.translate(_TR_ASCII).encode("ascii", "replace").decode() + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        pass
+
+
+#: ``--log DOSYA`` ile açılan günlük akışları (GUI .exe'de konsol olmasa da yazar)
+_LOG_STREAMS: list = []
+
+
+def _out(message: str = "") -> None:
+    """Konsol yoksa (GUI .exe, sys.stdout None) sessizce yut; varsa güvenle yaz.
+
+    ``--log`` verildiyse aynı satır oraya da UTF-8 olarak yazılır: konsolsuz
+    (``console=False``) exe'nin kendi kendine test çıktısı böylece okunabilir.
+    """
+    if sys.stdout is not None:
+        _write_safe(sys.stdout, message)
+    for stream in _LOG_STREAMS:
         try:
-            stream.write(message.encode("ascii", "replace").decode("ascii") + "\n")
+            stream.write(message + "\n")
             stream.flush()
         except (OSError, ValueError):
             pass
@@ -143,6 +173,8 @@ def run_selftest(with_gui: bool = False) -> int:
 
     _out("=" * 52)
     _out("Sonuç: " + ("TÜM KONTROLLER GEÇTİ" if ok else "EKSİKLER VAR"))
+    # Kodlamadan bağımsız işaret (Windows cp1252'de de bozulmaz):
+    _out(f"SELFTEST_RESULT={'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 
@@ -182,7 +214,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-gui", action="store_true",
                         help="--selftest ile birlikte Qt arayüzünü de (offscreen) doğrula")
     parser.add_argument("--version", action="store_true", help="sürümü yazdır")
+    parser.add_argument("--log", metavar="DOSYA",
+                        help="çıktıyı ayrıca bu dosyaya yaz (konsolsuz .exe için)")
     args, _unknown = parser.parse_known_args(argv)
+
+    if args.log:
+        try:
+            _LOG_STREAMS.append(open(args.log, "w", encoding="utf-8"))  # noqa: SIM115
+        except OSError:
+            pass
 
     if args.version:
         from shorts_studio import APP_NAME, APP_VERSION

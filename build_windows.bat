@@ -101,9 +101,14 @@ REM --- Smoke test: exe console=False oldugu icin cikti dosyaya alinir ---
 if not exist "build" mkdir "build"
 set "SELFTEST_LOG=build\selftest.log"
 echo Paket test ediliyor: ShortsStudio.exe --selftest --with-gui
-"dist\ShortsStudio\ShortsStudio.exe" --selftest --with-gui > "%SELFTEST_LOG%" 2>&1
+"dist\ShortsStudio\ShortsStudio.exe" --selftest --with-gui --log "%SELFTEST_LOG%" >nul 2>&1
 set "SELFTEST_RC=%ERRORLEVEL%"
 type "%SELFTEST_LOG%"
+findstr /C:"SELFTEST_RESULT=PASS" "%SELFTEST_LOG%" >nul
+if errorlevel 1 (
+    echo [HATA] Kendi kendine test PASS isareti uretmedi.
+    goto fail
+)
 if not "%SELFTEST_RC%"=="0" (
     echo.
     echo [HATA] Paketlenen exe kendi kendine testi gecemedi ^(cikis kodu %SELFTEST_RC%^).

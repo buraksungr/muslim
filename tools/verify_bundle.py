@@ -19,6 +19,16 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# Windows konsolu (cp1252/cp437) Türkçe karakterleri kodlayamaz:
+#   UnicodeEncodeError: 'charmap' codec can't encode character '\u011f'
+# CI ve build_windows.bat çıktısı bozulmasın / betik çökmesin diye stdout+stderr
+# her zaman UTF-8'e ayarlanır (hata toleranslı).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        pass
+
 REQUIRED_DATA = [
     "assets/fonts/EBGaramond-Regular.ttf",
     "assets/fonts/EBGaramond-SemiBold.ttf",
