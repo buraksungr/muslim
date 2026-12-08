@@ -14,6 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from muslim_studio.core import subproc
+
 
 def _out(message: str = "") -> None:
     try:                                    # konsolsuz exe: stdout None olabilir

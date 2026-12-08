@@ -104,6 +104,111 @@ def test_no_direct_subprocess_calls_outside_helper():
     )
 
 
+def _binds_name(tree: ast.AST, name: str) -> bool:
+    """Modülde ya da herhangi bir kapsamda ``name`` bağlanıyor mu?"""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any((a.asname or a.name.split(".")[0]) == name for a in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if any((a.asname or a.name) == name for a in node.names):
+                return True
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = (node.args.posonlyargs + node.args.args + node.args.kwonlyargs)
+            names = [arg.arg for arg in args]
+            if node.args.kwarg is not None:
+                names.append(node.args.kwarg.arg)
+            if name in names:
+                return True
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            if node.id == name:
+                return True
+    return False
+
+
+def test_every_module_using_subproc_imports_it():
+    """``subproc.X`` kullanan her modül ``subproc`` adını **bağlamalı**.
+
+    v1.2.1 regresyonu: ``music_audio``/``render_test`` ``subprocess`` yerine
+    ``subproc`` çağıracak biçimde güncellendi ama import satırı eklenmedi.
+    Birim testleri bu yolu çalıştırmadığı için hata ancak CI'daki gerçek render
+    testinde (``NameError: name 'subproc' is not defined``) ortaya çıktı.
+    """
+    problems: list[str] = []
+    for path in _iter_python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        uses = [n for n in ast.walk(tree)
+                if isinstance(n, ast.Name) and n.id == "subproc"
+                and isinstance(n.ctx, ast.Load)]
+        if uses and not _binds_name(tree, "subproc"):
+            problems.append(f"{path.relative_to(ROOT)}:{uses[0].lineno}: "
+                            f"'subproc' kullanılıyor ama import edilmemiş")
+    assert not problems, (
+        "Eksik 'subproc' import'u (NameError) — 'from . import subproc' ekleyin:\n  "
+        + "\n  ".join(problems)
+    )
+
+
+@pytest.mark.parametrize("module_name", [
+    "muslim_studio.core.music_audio",
+    "muslim_studio.render_test",
+    "muslim_studio.core.writer",
+    "muslim_studio.core.mix",
+    "muslim_studio.core.preview_video",
+])
+def test_modules_expose_subproc(module_name):
+    """Regresyon: bu modüller ``subproc`` adını gerçekten taşımalı (import anında).
+
+    ``text_timing`` burada yok: modülü saf (Qt/cv2'siz) tutmak için ``subproc``
+    yalnızca ``detect_speech`` içinde tembel olarak içe aktarılır; o dosya
+    yukarıdaki AST denetimiyle kapsanıyor.
+    """
+    import importlib
+
+    module = importlib.import_module(module_name)
+    assert hasattr(module, "subproc"), f"{module_name} 'subproc' içe aktarmıyor"
+    assert module.subproc is importlib.import_module("muslim_studio.core.subproc")
+
+
+def test_music_audio_prepare_file_uses_hidden_runner(tmp_path):
+    """``prepare_file`` gerçek FFmpeg yolunu ``subproc.run`` üzerinden kullanmalı."""
+    import numpy as np
+
+    from muslim_studio.core import music_audio
+
+    ffmpeg = None
+    from muslim_studio.core.writer import resolve_ffmpeg
+
+    ffmpeg = resolve_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("FFmpeg yok")
+
+    # 1 sn'lik gerçek bir WAV kaynak üret
+    src = tmp_path / "kaynak.wav"
+    sr = music_audio.SAMPLE_RATE
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    tone = np.stack([np.sin(2 * np.pi * 220 * t), np.sin(2 * np.pi * 330 * t)], axis=1) * 0.2
+    from muslim_studio.core.music_library import write_wav
+
+    write_wav(src, tone, sr)
+
+    calls: list = []
+    real_run = music_audio.subproc.run
+
+    def spy(cmd, **kwargs):
+        calls.append(cmd)
+        return real_run(cmd, **kwargs)
+
+    music_audio.subproc.run = spy
+    try:
+        out = music_audio.prepare_file(src, 2.0, tmp_path / "hazir.wav")
+    finally:
+        music_audio.subproc.run = real_run
+
+    assert out.is_file() and out.stat().st_size > 1000
+    assert calls, "prepare_file FFmpeg'i subproc.run ile çağırmalı"
+
+
 def test_helper_has_windows_no_window_flags():
     from muslim_studio.core import subproc
 
