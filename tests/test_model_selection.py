@@ -294,3 +294,101 @@ def test_cloudflare_404_and_429_messages_are_readable() -> None:
         assert "stderr" not in message.lower()
     else:                                          # pragma: no cover
         raise AssertionError("Hata bekleniyordu")
+
+
+# --------------------------------------------------------------------------- #
+# 429 ayrımı (v1.1.0): "limit: 0" ile gerçek kota farklı davranmalı
+# --------------------------------------------------------------------------- #
+def _quota_payload(quota_id: str, value: str, retry: str = "") -> dict:
+    details = [{
+        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+        "violations": [{"quotaId": quota_id, "quotaValue": value}],
+    }]
+    if retry:
+        details.append({"@type": "type.googleapis.com/google.rpc.RetryInfo",
+                        "retryDelay": retry})
+    return {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                      "message": "You exceeded your current quota", "details": details}}
+
+
+def test_classify_quota_zero_limit_vs_rate_vs_daily() -> None:
+    zero = _quota_payload("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "0")
+    kind, limit, _retry, quota_id = gemini.classify_quota(zero)
+    assert kind == "zero_limit" and limit == 0
+    assert "PerDay" in quota_id
+
+    daily = _quota_payload("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "20")
+    assert gemini.classify_quota(daily)[0] == "daily"
+
+    rate = _quota_payload("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "5",
+                          retry="23s")
+    kind, limit, retry, _qid = gemini.classify_quota(rate)
+    assert kind == "rate" and limit == 5 and retry == 23.0
+
+    assert gemini.classify_quota({"error": {"message": "boom"}})[0] == "unknown"
+    assert gemini.classify_quota(None)[0] == "unknown"
+
+
+def test_zero_limit_falls_back_to_next_model() -> None:
+    """limit: 0 → beklemek anlamsız; otomatik olarak flash-lite denenmeli."""
+    zero = _quota_payload("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "0")
+    session = FakeSession({
+        "v1beta/models?": [FakeResponse(200, _list_payload(
+            "gemini-2.5-flash", "gemini-2.5-flash-lite"))],
+        "gemini-2.5-flash:generateContent": [FakeResponse(429, zero)],
+        "gemini-2.5-flash-lite:generateContent": [
+            FakeResponse(200, _generate_payload())],
+    })
+    client = gemini.GeminiClient(api_key="k", session=session,
+                                 preferred_model="gemini-2.5-flash")
+    suggestion = client.suggest_metadata(title="Sabır")
+    assert suggestion.title == "Başlık"
+    assert client.model == "gemini-2.5-flash-lite"
+    assert any("limit 0" in note for note in client.notices)
+    urls = [call[1] for call in session.calls]
+    assert any("gemini-2.5-flash-lite:generateContent" in url for url in urls)
+
+
+def test_zero_limit_on_all_models_reports_zero_limit() -> None:
+    zero = _quota_payload("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "0")
+    session = FakeSession({
+        "v1beta/models?": [FakeResponse(200, _list_payload("gemini-2.5-flash"))],
+        "gemini-2.5-flash:generateContent": [FakeResponse(429, zero)] * 4,
+        "gemini-flash-latest:generateContent": [FakeResponse(429, zero)] * 4,
+    })
+    client = gemini.GeminiClient(api_key="k", session=session,
+                                 preferred_model="gemini-2.5-flash")
+    try:
+        client.suggest_metadata(title="x")
+    except gemini.GeminiQuotaError as exc:
+        assert exc.zero_limit is True
+        assert exc.failed_models
+        message = str(exc)
+        assert "beklemek işe yaramaz" in message.lower()
+        assert "Denenen modeller" in message
+    else:                                   # pragma: no cover
+        raise AssertionError("Kota hatası bekleniyordu")
+
+
+def test_real_rate_limit_raises_immediately_with_retry_hint() -> None:
+    """limit: 0 değilse model değiştirmek anlamsız: hemen anlaşılır hata."""
+    rate = _quota_payload("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "5",
+                          retry="23s")
+    session = FakeSession({
+        "v1beta/models?": [FakeResponse(200, _list_payload(
+            "gemini-2.5-flash", "gemini-2.5-flash-lite"))],
+        "gemini-2.5-flash:generateContent": [FakeResponse(429, rate)],
+    })
+    client = gemini.GeminiClient(api_key="k", session=session,
+                                 preferred_model="gemini-2.5-flash")
+    try:
+        client.suggest_metadata(title="x")
+    except gemini.GeminiQuotaError as exc:
+        assert exc.zero_limit is False
+        assert exc.retry_after == 23.0
+        assert "23 sn" in str(exc)
+    else:                                   # pragma: no cover
+        raise AssertionError("Kota hatası bekleniyordu")
+    # sıradaki model denenmedi (yalnızca bir generateContent isteği)
+    posts = [c for c in session.calls if c[0] == "POST"]
+    assert len(posts) == 1

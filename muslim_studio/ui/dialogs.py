@@ -1,6 +1,7 @@
 """Diyaloglar: Ayarlar (API anahtarları), Sure/ayet getir, Hakkında, Metin önerisi."""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
@@ -16,6 +17,30 @@ from .workers import FunctionWorker
 
 
 # --------------------------------------------------------------------------- #
+def _short_summary(message: str, limit: int = 160) -> str:
+    """Uzun hata metninin ilk satırını/ilk cümlesini kısa özete indirger."""
+    text = (message or "").strip()
+    if not text:
+        return "Bilinmeyen hata."
+    first_line = text.splitlines()[0].strip()
+    if len(first_line) > limit:
+        first_line = first_line[:limit - 1].rstrip() + "…"
+    return first_line
+
+
+def _copyable_error(parent, title: str, summary: str, detail: str = "") -> None:
+    """Kısa özet + “Ayrıntıyı göster” (metin seçilebilir/kopyalanabilir) kutusu."""
+    box = QMessageBox(parent)
+    box.setWindowTitle(title)
+    box.setIcon(QMessageBox.Warning)
+    box.setText(summary)
+    box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    if detail:
+        box.setDetailedText(detail)
+    box.setStandardButtons(QMessageBox.Ok)
+    box.exec()
+
+
 class SettingsDialog(QDialog):
     """API anahtarları + çıktı/kodlama ayarları. Anahtarlar yerel config dosyasına yazılır."""
 
@@ -339,9 +364,9 @@ class SettingsDialog(QDialog):
         self._set_status(self.gem_status, message)
 
     def _on_gemini_test_failed(self, message: str) -> None:
-        first = message.splitlines()[0]
-        # Kota (429) ve model hatası için ayrıntılı Türkçe mesaj zaten servis katmanında
-        self._set_status(self.gem_status, first, error=True)
+        # Mesaj servis katmanında Türkçe ve kopyalanabilir; özet + ayrıntı gösterilir.
+        self._set_status(self.gem_status, _short_summary(message), error=True)
+        _copyable_error(self, "Gemini testi", _short_summary(message), message)
 
     @staticmethod
     def _set_status(label: QLabel, text: str, error: bool = False) -> None:
@@ -490,7 +515,7 @@ class QuranDialog(QDialog):
         self.fetch_btn.setEnabled(True)
         self.status.setText(message.splitlines()[0])
         self.status.setProperty("role", "error")
-        QMessageBox.warning(self, "Meal indirilemedi", message)
+        _copyable_error(self, "Meal indirilemedi", _short_summary(message), message)
 
     def _update_preview(self) -> None:
         if self.surah is None:

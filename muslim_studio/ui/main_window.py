@@ -1078,6 +1078,12 @@ class MainWindow(FramelessWindow):
         def failed(message: str) -> None:
             first = message.splitlines()[0] if message else "bilinmeyen hata"
             self._set_status("Gemini: " + first)
+            if "limit = 0" in message or "limit 0" in message:
+                # Bu model anahtara kapalı; diğer modeller servis katmanında denendi.
+                _error_box(self, "Gemini modeli kullanılamıyor",
+                           "Seçili model ücretsiz anahtarınızda kullanılamıyor (günlük "
+                           "limit 0). Ayarlar → Gemini modelini değiştirin.", message)
+                return
             _error_box(self, "Gemini önerisi alınamadı", first, message)
 
         worker = FunctionWorker(job, parent=self)

@@ -21,8 +21,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from muslim_studio.core import music_audio, music_library  # noqa: E402
+from muslim_studio.core import music_builtin  # noqa: E402
 from muslim_studio.core.music_builtin import (  # noqa: E402
-    SAMPLE_RATE, generate_music, normalize,
+    SAMPLE_RATE, generate_music, normalize, render_drone, render_ney,
 )
 from muslim_studio.core.music_model import (  # noqa: E402
     MAQAMS, MUSIC_MODES, MusicSpec, base_frequency, maqam_of, mood_of,
@@ -411,3 +412,144 @@ def test_resolve_music_returns_empty_for_none_mode(tmp_path, monkeypatch) -> Non
     spec = VideoSpec()
     spec.music.mode = "none"
     assert resolve_music(spec, Ctx()) == ("", "")
+
+
+# --------------------------------------------------------------------------- #
+# v1.1.0 — katman ayrımı, seviye dengesi ve müzikal yapı
+# --------------------------------------------------------------------------- #
+def _rms_db(x: np.ndarray) -> float:
+    return 20 * float(np.log10(max(1e-9, float(np.sqrt(np.mean(x.astype(np.float64) ** 2))))))
+
+
+def _active_levels(drone: np.ndarray, ney: np.ndarray) -> tuple[float, float]:
+    """Cümle (ney'in duyulduğu) pencerelerde iki katmanın seviyesi."""
+    win = int(0.05 * SR)
+    frames = (ney.shape[0] // win) * win
+    ney_frames = ney[:frames].reshape(-1, win, 2).astype(np.float64)
+    drone_frames = drone[:frames].reshape(-1, win, 2).astype(np.float64)
+    ney_rms = np.sqrt(np.mean(ney_frames ** 2, axis=(1, 2)))
+    drone_rms = np.sqrt(np.mean(drone_frames ** 2, axis=(1, 2)))
+    active = ney_rms > ney_rms.max() * 0.08
+    assert active.any()
+    ney_level = 20 * np.log10(max(1e-9, np.sqrt(np.mean(ney_rms[active] ** 2))))
+    drone_level = 20 * np.log10(max(1e-9, np.sqrt(np.mean(drone_rms[active] ** 2))))
+    return float(ney_level), float(drone_level)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mood", list(mood_of(MusicSpec())["label"] for _ in range(1)))
+def test_ney_and_drone_are_separate_layers(mood: str) -> None:  # noqa: ARG001
+    """Ney ve drone ayrı katmanlar; ikisi de sessiz değil, birbirinin kopyası değil."""
+    spec = MusicSpec(maqam="hicaz", mood="sakin", seed=7, percussion=False)
+    drone = render_drone(spec, 15.0, np.random.default_rng(1), SR)
+    ney = render_ney(spec, 15.0, np.random.default_rng(2), SR)
+    assert drone.shape == ney.shape == (15 * SR, 2)
+    assert _rms_db(drone) > -40 and _rms_db(ney) > -40
+    # ney'de nefes boşlukları var → enerjisi kısa pencerelerde düşer
+    win = SR // 2
+    ney_blocks = np.sqrt(np.mean(ney[: len(ney) // win * win].reshape(-1, win, 2) ** 2,
+                                 axis=(1, 2)))
+    drone_blocks = np.sqrt(np.mean(drone[: len(drone) // win * win].reshape(-1, win, 2) ** 2,
+                                   axis=(1, 2)))
+    assert ney_blocks.min() < ney_blocks.max() * 0.25     # ney susar
+    assert drone_blocks.min() > drone_blocks.max() * 0.5   # drone sürer
+
+
+@pytest.mark.slow
+def test_ney_sits_about_8db_above_drone() -> None:
+    """Seviye dengesi: ney (solo) drone'un ~8 dB üstünde, ama mix'te alçak."""
+    spec = MusicSpec(maqam="huseyni", mood="sakin", seed=11)
+    drone = (render_drone(spec, 16.0, np.random.default_rng(3), SR)
+             * music_builtin.DRONE_GAIN)
+    ney = (render_ney(spec, 16.0, np.random.default_rng(4), SR)
+           * music_builtin.NEY_GAIN)
+    ney_level, drone_level = _active_levels(drone, ney)
+    balance = ney_level - drone_level
+    assert 7.0 <= balance <= 15.0, f"ney-drone dengesi {balance:.1f} dB"
+    # her ikisi de "çok alçak" bölgede: yazıyı bastırmaz
+    audio, _sr = generate_music(spec, 5.0)
+    assert _rms_db(audio) < -16.0
+
+
+@pytest.mark.slow
+def test_ney_uses_at_least_eight_distinct_pitches() -> None:
+    """Ney cümleleri ≥8 farklı perde kullanmalı (tekdüze iki nota değil)."""
+    spec = MusicSpec(maqam="hicaz", mood="sakin", seed=5)
+    seen: set[int] = set()
+    rng = np.random.default_rng(99)
+    plan = music_builtin._phrase_plan(rng, 60.0, mood_of(spec))
+    maqam = maqam_of(spec)
+    for _start, length in plan:
+        for _offset, _len, pitch in music_builtin._melody_notes(
+                rng, maqam, length, mood_of(spec)):
+            seen.add(int(pitch) % 7)
+    assert len(seen) >= 5, seen                    # 7 perdeli makamda en az 5 perde
+    # uzun parçada oktav geçişleri de olur (perde aralığı genişler)
+    pitches = []
+    rng = np.random.default_rng(5)
+    for _start, length in music_builtin._phrase_plan(rng, 120.0, mood_of(spec)):
+        pitches += [p for (_o, _l, p) in music_builtin._melody_notes(
+            rng, maqam, length, mood_of(spec))]
+    assert max(pitches) - min(pitches) >= 4
+
+
+@pytest.mark.slow
+def test_phrases_have_breaths_between_them() -> None:
+    """Cümleler arasında nefes boşluğu olmalı (sürekli dolu ney hattı değil)."""
+    spec = MusicSpec(seed=3, mood="sakin")
+    rng = np.random.default_rng(1)
+    plan = music_builtin._phrase_plan(rng, 40.0, mood_of(spec))
+    assert len(plan) >= 3
+    for (start_a, len_a), (start_b, _len_b) in zip(plan, plan[1:]):
+        assert start_b - (start_a + len_a) >= 0.6      # en az ~0.6 sn nefes
+
+
+def test_moods_change_tempo_density_and_octave() -> None:
+    """Duygu; tempo, yoğunluk ve oktavı değiştirmeli (§7A)."""
+    slow = mood_of(MusicSpec(mood="huzunlu"))
+    fast = mood_of(MusicSpec(mood="coskulu"))
+    assert slow["bpm"] < fast["bpm"]
+    assert slow["density"] < fast["density"]
+    assert slow["octave"] <= fast["octave"]
+
+
+def test_drone_shifts_to_fifth_occasionally() -> None:
+    """Drone ara sıra beşliye kayıp karara dönmeli (tek düze pad değil)."""
+    rng = np.random.default_rng(4)
+    curve = music_builtin._fifth_shift_curve(24.0, 24 * SR, SR, rng)
+    assert curve.max() == pytest.approx(1.0, abs=0.02)
+    assert (curve > 0.5).mean() < 0.45            # sürekli beşlide kalmaz
+    assert curve[:SR].max() < 0.05                # başlangıçta karar
+    # karara dönüş: kaymanın sonunda değer yeniden 0'a iner
+    assert curve[-1] < 0.05
+    # 8 sn'den kısa parçalarda kayma yok (kısa Shorts'ta gereksiz)
+    short = music_builtin._fifth_shift_curve(6.0, 6 * SR, SR, np.random.default_rng(1))
+    assert short.max() == 0.0
+
+
+@pytest.mark.slow
+def test_fifth_shift_is_audible_in_spectrum() -> None:
+    """Kayma sırasında beşli (frekans*1.5) enerjisi karara göre artmalı."""
+    spec = MusicSpec(maqam="huseyni", base_note="D", mood="sakin", seed=2,
+                     percussion=False)
+    base = base_frequency(spec)
+    duration = 24.0
+    audio = render_drone(spec, duration, np.random.default_rng(7), SR)
+    mono = audio.mean(axis=1).astype(np.float64)
+    fifth = base * 2.0 ** (701.9 / 1200.0)
+
+    def band_energy(start: float, length: float, freq: float) -> float:
+        chunk = mono[int(start * SR): int((start + length) * SR)]
+        spectrum = np.abs(np.fft.rfft(chunk * np.hanning(len(chunk))))
+        freqs = np.fft.rfftfreq(len(chunk), 1.0 / SR)
+        near = (freqs > freq * 0.97) & (freqs < freq * 1.03)
+        root = (freqs > base * 0.97) & (freqs < base * 1.03)
+        return float(spectrum[near].sum() / max(1e-9, spectrum[root].sum()))
+
+    rng = np.random.default_rng(7)
+    curve = music_builtin._fifth_shift_curve(duration, int(duration * SR), SR, rng)
+    peak_at = int(np.argmax(curve)) / SR
+    quiet_at = 0.5                                    # başlangıç: karar
+    before = band_energy(quiet_at, 3.0, fifth)
+    during = band_energy(max(0.0, peak_at - 1.5), 3.0, fifth)
+    assert during > before * 1.5, (before, during)

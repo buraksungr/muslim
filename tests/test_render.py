@@ -346,7 +346,8 @@ def test_verify_bundle_passes_on_built_repo_layout(tmp_path) -> None:
     dist = tmp_path / "MuslimStudio"
     internal = dist / "_internal"
     (internal / "assets" / "fonts").mkdir(parents=True)
-    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
+    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf",
+              "CormorantGaramond-Regular.ttf", "InterVariable.ttf"):
         shutil.copy(ROOT / "assets" / "fonts" / f, internal / "assets" / "fonts" / f)
     for f in ("icon.png", "check.png"):
         shutil.copy(ROOT / "assets" / f, internal / "assets" / f)
@@ -355,6 +356,10 @@ def test_verify_bundle_passes_on_built_repo_layout(tmp_path) -> None:
     (internal / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64-v9.0.2.exe").write_bytes(b"x")
     (internal / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
     (internal / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    # v1.1.0: Qt Multimedia ("Ön dinle") + gömülü Inter arayüz fontu
+    (internal / "PySide6" / "Qt6Multimedia.dll").write_bytes(b"x")
+    (internal / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
+    (internal / "PySide6" / "plugins" / "multimedia" / "windowsmediaplugin.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
@@ -382,12 +387,15 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 1
     assert "FFmpeg" in proc.stderr and "qwindows" in proc.stderr
+    # v1.1.0: Qt Multimedia eksikse "Ön dinle sessiz kalır" uyarısı da çıkmalı
+    assert "Multimedia" in proc.stderr
 
     # Şimdi tüm parçaları yerleştir → geçmeli
     import shutil
 
     (dist / "assets" / "fonts").mkdir(parents=True)
-    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
+    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf",
+              "CormorantGaramond-Regular.ttf", "InterVariable.ttf"):
         shutil.copy(ROOT / "assets" / "fonts" / f, dist / "assets" / "fonts" / f)
     shutil.copy(ROOT / "assets" / "icon.png", dist / "assets" / "icon.png")
     shutil.copy(ROOT / "assets" / "check.png", dist / "assets" / "check.png")
@@ -395,6 +403,9 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
     (dist / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64.exe").write_bytes(b"x")
     (dist / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
     (dist / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    (dist / "PySide6" / "Qt6Multimedia.dll").write_bytes(b"x")
+    (dist / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
+    (dist / "PySide6" / "plugins" / "multimedia" / "windowsmediaplugin.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(script), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr
