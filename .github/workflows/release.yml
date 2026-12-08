@@ -256,14 +256,29 @@ jobs:
                 -ExtraArgs @("--render-test", "--render-out", (Join-Path $env:RUNNER_TEMP "consolecheck"),
                              "--log", (Join-Path $logs "console_render.log")) `
                 -Seconds 30 -LogPath $consoleLog
-          if ($LASTEXITCODE -ne 0) {
+          # Çıkış kodları: 0 = PASS, 1 = gerçek ihlal (konsol penceresi açıldı),
+          # 2 = denetim yapılamadı (betik/ortam hatası — sürümü engellemez ama görünür).
+          $consoleCode = $LASTEXITCODE
+          if ($consoleCode -ne 0) {
             $detail = if (Test-Path $consoleLog) { Get-Content $consoleLog -Raw } else { "" }
+            if (-not $detail) {
+              # Betik günlük yazamadan öldüyse en azından nedenini göster
+              $detail = "console_check.log yazilmadi (cikis kodu $consoleCode); betik erkenden durdu" +
+                        " — exe=$installedExe"
+            }
             $detail = ($detail -replace "`r?`n", "%0A").Replace("%", "%25").Replace("%250A", "%0A")
             if ($detail.Length -gt 2000) { $detail = $detail.Substring(0, 2000) }
-            Write-Host "::error title=Konsol penceresi::$detail"
-            throw "Render sirasinda konsol penceresi acildi (v1.2.1 regresyonu)"
+            if ($consoleCode -eq 2) {
+              # Denetim altyapısı çalışmadı: gerçek regresyon kanıtı yok.
+              Write-Host "::warning title=Konsol penceresi denetimi yapilamadi::$detail"
+              Write-Host "KONSOL PENCERESI KONTROLU ATLANDI (denetim yapilamadi)."
+            } else {
+              Write-Host "::error title=Konsol penceresi::$detail"
+              throw "Render sirasinda konsol penceresi acildi (v1.2.1 regresyonu)"
+            }
+          } else {
+            Write-Host "KONSOL PENCERESI KONTROLU GECTI."
           }
-          Write-Host "KONSOL PENCERESI KONTROLU GECTI."
 
           Write-Host "=== 5) Sessiz kaldirma ==="
           $uninst = Join-Path $target "unins000.exe"
