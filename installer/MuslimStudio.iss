@@ -1,29 +1,30 @@
 ; ===========================================================================
-;  Shorts Studio — Inno Setup kurulum betiği
+;  Muslim Studio — Inno Setup kurulum betiği
 ;
 ;  Derleme (CI veya yerel):
-;    ISCC.exe /DAppVersion=1.0.3 installer\ShortsStudio.iss
+;    ISCC.exe /DAppVersion=1.0.3 installer\MuslimStudio.iss
 ;
-;  Girdi: dist\ShortsStudio\  (PyInstaller tek klasör çıktısı, _internal dahil)
-;  Çıktı: installer\out\ShortsStudio-Setup-<sürüm>.exe
+;  Girdi: dist\MuslimStudio\  (PyInstaller tek klasör çıktısı, _internal dahil)
+;  Çıktı: installer\out\MuslimStudio-Setup-<sürüm>.exe
 ;
 ;  Tasarım kararları:
 ;   * PrivilegesRequired=lowest  → yönetici izni istemez (kullanıcı kurulumu)
-;   * Varsayılan klasör          → {localappdata}\Programs\ShortsStudio
+;   * Varsayılan klasör          → {localappdata}\Programs\MuslimStudio
 ;     (Program Files yazılamayabilir; uygulama veriyi %APPDATA%'da tutar)
 ;   * Sıkıştırma lzma2/ultra     → tek dosyada küçük kurulum
 ;   * Türkçe + İngilizce arayüz, kaldırıcı dahil
+;   * Eski "Shorts Studio" kurulumu (varsa) kaldırılır, kısayolları temizlenir
 ; ===========================================================================
 
 #ifndef AppVersion
   #define AppVersion "1.0.3"
 #endif
 
-#define AppName        "Shorts Studio"
-#define AppPublisher   "Shorts Studio (açık kaynak)"
-#define AppExeName     "ShortsStudio.exe"
+#define AppName        "Muslim Studio"
+#define AppPublisher   "Muslim Studio (açık kaynak)"
+#define AppExeName     "MuslimStudio.exe"
 #define AppId          "{{7C4F2E4B-8B1D-4C0E-9E5F-3D6A1C2B9F10}"
-#define SourceDir      "..\dist\ShortsStudio"
+#define SourceDir      "..\dist\MuslimStudio"
 #define OutputDir      "out"
 
 [Setup]
@@ -41,7 +42,7 @@ VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppVersion}
 
 ; --- Kurulum yeri: kullanıcı klasörü, yönetici gerekmez ---
-DefaultDirName={localappdata}\Programs\ShortsStudio
+DefaultDirName={localappdata}\Programs\MuslimStudio
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -51,7 +52,7 @@ UsePreviousAppDir=yes
 
 ; --- Çıktı ---
 OutputDir={#OutputDir}
-OutputBaseFilename=ShortsStudio-Setup-{#AppVersion}
+OutputBaseFilename=MuslimStudio-Setup-{#AppVersion}
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName} {#AppVersion}
@@ -91,6 +92,15 @@ Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: 
 ; Kurulum sonunda başlat (varsayılan işaretli). /VERYSILENT kurulumda çalışmaz.
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
+; --- Eski kurulumun kalıntıları (v1.1.0 marka değişikliği) ---
+[InstallDelete]
+Type: files; Name: "{group}\Shorts Studio.lnk"
+Type: files; Name: "{autodesktop}\Shorts Studio.lnk"
+Type: files; Name: "{userprograms}\Shorts Studio.lnk"
+Type: files; Name: "{userappdata}\Microsoft\Windows\Start Menu\Programs\Shorts Studio.lnk"
+Type: files; Name: "{app}\ShortsStudio.exe"
+Type: dirifempty; Name: "{autodesktop}\Shorts Studio"
+
 [UninstallDelete]
 ; Kaldırma sırasında uygulama klasöründe kalan izler
 Type: filesandordirs; Name: "{app}\_internal"
@@ -102,4 +112,39 @@ Type: dirifempty; Name: "{app}"
 function GetAppVersion(Param: String): String;
 begin
   Result := '{#AppVersion}';
+end;
+
+// Eski "Shorts Studio" kurulumu varsa sessizce kaldır (kullanıcı verisi
+// %APPDATA%\ShortsStudio'da kalır; uygulama ilk açılışta yeni klasöre kopyalar).
+procedure RemoveLegacyInstall();
+var
+  ResultCode: Integer;
+  OldUninstall: String;
+  OldDir: String;
+  UninstallKey: String;
+begin
+  OldDir := ExpandConstant('{localappdata}\Programs\ShortsStudio');
+  OldUninstall := OldDir + '\unins000.exe';
+  if FileExists(OldUninstall) then begin
+    if Exec(OldUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
+            SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Log('Eski Shorts Studio kaldirildi (kod ' + IntToStr(ResultCode) + ')')
+    else
+      Log('Eski kurulum kaldirilamadi: ' + OldUninstall);
+  end;
+  // Kayıt defterinde kalan kayıt (kaldırıcı silinmişse)
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\'
+    + '{7C4F2E4B-8B1D-4C0E-9E5F-3D6A1C2B9F10}_is1';
+  if RegKeyExists(HKCU, UninstallKey) and not FileExists(OldUninstall) then
+    RegDeleteKeyIncludingSubkeys(HKCU, UninstallKey);
+  // Eski kısayolları temizle
+  DeleteFile(ExpandConstant('{userappdata}\Microsoft\Windows\Start Menu\Programs\Shorts Studio.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\Shorts Studio.lnk'));
+  RemoveDir(ExpandConstant('{userappdata}\Microsoft\Windows\Start Menu\Programs\Shorts Studio'));
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    RemoveLegacyInstall();
 end;

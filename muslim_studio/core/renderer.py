@@ -38,6 +38,21 @@ class PreparedBackground:
     source_path: str = ""
 
 
+def fit_background(image: np.ndarray, spec: BackgroundSpec,
+                   width: int, height: int) -> np.ndarray:
+    """Görseli 9:16'ya yerleştirir: ``fill`` (kırp) veya ``blur`` (bulanık genişlet).
+
+    Kare (1024×1024 gibi) ve yatay görsellerde kullanıcı seçer. Sonuç her zaman
+    tam olarak ``width × height``; boş/siyah yan bant yok.
+    """
+    if image is None or getattr(image, "size", 0) == 0:
+        raise ValueError("Görsel boş")
+    if (spec.fit_mode or "fill") == "blur":
+        return blur_fill_to_vertical(image, width, height)
+    return fit_cover(image, width, height, getattr(spec, "focus_x", 0.5),
+                     getattr(spec, "focus_y", 0.5))
+
+
 def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
                        width: int, height: int) -> PreparedBackground:
     """Arka planı moda göre hazırlar; hata durumunda prosedürel yedeğe düşer."""
@@ -50,7 +65,7 @@ def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
         if path and Path(path).exists():
             try:
                 img = load_image(path, rgb=True)
-                return PreparedBackground(fit_cover(img, width, height),
+                return PreparedBackground(fit_background(img, spec, width, height),
                                           list(spec.glow_points), "image", "", path)
             except (OSError, ValueError) as exc:
                 warning = f"Görsel okunamadı ({exc}); prosedürel arka plana geçildi."
@@ -64,7 +79,7 @@ def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
         if spec.image_path and Path(spec.image_path).exists():
             try:
                 img = load_image(spec.image_path, rgb=True)
-                return PreparedBackground(fit_cover(img, width, height),
+                return PreparedBackground(fit_background(img, spec, width, height),
                                           list(spec.glow_points), "ai", "", spec.image_path)
             except (OSError, ValueError):
                 pass

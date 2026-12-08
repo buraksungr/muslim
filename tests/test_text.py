@@ -8,9 +8,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.core.fonts import font_path, load_font, wrap_text  # noqa: E402
-from shorts_studio.core.models import TextSpec  # noqa: E402
-from shorts_studio.core.text import TextOverlay, build_layout, hex_to_rgb  # noqa: E402
+from muslim_studio.core.fonts import font_path, load_font, wrap_text  # noqa: E402
+from muslim_studio.core.models import TextSpec  # noqa: E402
+from muslim_studio.core.text import TextOverlay, build_layout, hex_to_rgb  # noqa: E402
 
 W, H = 1080, 1920
 

@@ -2,10 +2,10 @@
 
 Kullanım::
 
-    python tools/verify_bundle.py dist/ShortsStudio
+    python tools/verify_bundle.py dist/MuslimStudio
 
 Kontroller:
-  * ``ShortsStudio.exe`` var mı
+  * ``MuslimStudio.exe`` var mı
   * FFmpeg ikilisi pakette mi (imageio_ffmpeg/binaries/ffmpeg*.exe)
   * gömülü OFL fontlar (Türkçe destekli) pakette mi
   * Qt platform eklentisi (qwindows.dll) pakette mi
@@ -64,8 +64,8 @@ def _find_glob(dist: Path, pattern: str):
 
 def check(dist: Path) -> list[str]:
     problems: list[str] = []
-    if not (dist / "ShortsStudio.exe").is_file():
-        problems.append("ShortsStudio.exe yok")
+    if not (dist / "MuslimStudio.exe").is_file():
+        problems.append("MuslimStudio.exe yok")
 
     for rel in REQUIRED_DATA:
         if _find(dist, rel) is None:
@@ -83,7 +83,7 @@ def check(dist: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    dist = Path(argv[1] if len(argv) > 1 else "dist/ShortsStudio")
+    dist = Path(argv[1] if len(argv) > 1 else "dist/MuslimStudio")
     if not dist.is_dir():
         print(f"[HATA] Klasör yok: {dist}", file=sys.stderr)
         return 1

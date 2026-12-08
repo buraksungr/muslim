@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ===================================================================
-#  Shorts Studio — Linux/macOS geliştirme betiği
+#  Muslim Studio — Linux/macOS geliştirme betiği
 #  (Asıl hedef Windows'tur; bu betik geliştirme ve test içindir.
 #   Lisanslı bağımlılık yoktur, hepsi ücretsizdir.)
 # ===================================================================
@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 
 PY=${PYTHON:-python3}
 
-echo "=== Shorts Studio — geliştirme ortamı ==="
+echo "=== Muslim Studio — geliştirme ortamı ==="
 if [ ! -d .venv ]; then
   echo "[1/4] Sanal ortam oluşturuluyor…"
   "$PY" -m venv .venv
@@ -22,11 +22,11 @@ python -m pip install --upgrade pip --quiet
 python -m pip install -r requirements-dev.txt
 
 echo "[3/4] Ortam testi…"
-python -m shorts_studio --selftest || true
+python -m muslim_studio --selftest || true
 
 echo "[4/4] Uygulama başlatılıyor (arayüz için ekran gerekir)…"
 if [ "${1:-}" = "--test" ]; then
   python -m pytest -m "not slow"
 else
-  python -m shorts_studio
+  python -m muslim_studio
 fi

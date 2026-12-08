@@ -4,7 +4,7 @@ name: Release (Windows)
 #   * v* biçimindeki tag push'ları → test + derle + kurulum exe'si + GitHub Release
 #   * workflow_dispatch (elle)     → aynı hat; Setup exe artifact olarak yüklenir
 #
-# Yayın çıktısı SADECE kurulum dosyasıdır: ShortsStudio-Setup-<sürüm>.exe
+# Yayın çıktısı SADECE kurulum dosyasıdır: MuslimStudio-Setup-<sürüm>.exe
 # (zip üretilmez/yüklenmez; kaynak paketi PyInstaller klasörüdür.)
 on:
   push:
@@ -21,7 +21,7 @@ env:
   # UnicodeEncodeError verir. Tüm adımlarda UTF-8.
   PYTHONUTF8: "1"
   PYTHONIOENCODING: "utf-8"
-  APP_NAME: ShortsStudio
+  APP_NAME: MuslimStudio
   # Kurulum testlerinde uygulama günlükleri buraya yazılır (SETUP_LOG_DIR)
   SETUP_LOG_DIR: ${{ github.workspace }}\setup-logs
 
@@ -48,14 +48,14 @@ jobs:
           if ($ref -like "v*") { $ver = $ref.Substring(1) }
           # Tag yoksa (elle çalıştırma) kaynaktaki sürümü kullan (PowerShell ile, Python gerekmez)
           if ($ver -notmatch '^\d+\.\d+\.\d+$') {
-            $line = Select-String -Path "shorts_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 |
+            $line = Select-String -Path "muslim_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 |
                     Select-Object -First 1
             if (-not $line) { throw "APP_VERSION bulunamadi" }
             $ver = $line.Matches[0].Groups[1].Value
           }
           Write-Host "Sürüm: $ver"
           "version=$ver" >> $env:GITHUB_OUTPUT
-          "setup=ShortsStudio-Setup-$ver.exe" >> $env:GITHUB_OUTPUT
+          "setup=MuslimStudio-Setup-$ver.exe" >> $env:GITHUB_OUTPUT
 
       - name: Python ${{ env.PYTHON_VERSION }} kur
         uses: actions/setup-python@v5
@@ -113,15 +113,15 @@ jobs:
       - name: Uygulama sürümü = tag sürümü mü?
         shell: pwsh
         run: |
-          $line = Select-String -Path "shorts_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 | Select-Object -First 1
+          $line = Select-String -Path "muslim_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 | Select-Object -First 1
           $src = $line.Matches[0].Groups[1].Value
           Write-Host "Kaynak sürümü: $src · Beklenen: ${{ steps.ver.outputs.version }}"
           if ($src -ne "${{ steps.ver.outputs.version }}") {
-            Write-Host "::error title=Surum-uyumsuzlugu::shorts_studio/__init__.py APP_VERSION=$src, tag=${{ steps.ver.outputs.version }}"
+            Write-Host "::error title=Surum-uyumsuzlugu::muslim_studio/__init__.py APP_VERSION=$src, tag=${{ steps.ver.outputs.version }}"
             exit 1
           }
 
-      - name: Paketle (PyInstaller — dist\ShortsStudio)
+      - name: Paketle (PyInstaller — dist\MuslimStudio)
         shell: pwsh
         run: |
           cmd /c "build_windows.bat /ci 2>&1" | Tee-Object -FilePath build.log
@@ -167,7 +167,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
-          & "$env:ISCC" "/DAppVersion=$ver" "installer\ShortsStudio.iss" 2>&1 |
+          & "$env:ISCC" "/DAppVersion=$ver" "installer\MuslimStudio.iss" 2>&1 |
             Tee-Object -FilePath iscc.log
           if ($LASTEXITCODE -ne 0) {
             $text = Get-Content iscc.log -Raw
@@ -176,7 +176,7 @@ jobs:
             Write-Host "::error title=Inno-Setup-hatasi::$msg"
             exit 1
           }
-          $setup = "installer\out\ShortsStudio-Setup-$ver.exe"
+          $setup = "installer\out\MuslimStudio-Setup-$ver.exe"
           if (-not (Test-Path $setup)) { throw "Kurulum dosyasi olusmadi: $setup" }
           $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
           Write-Host "Kurulum hazır: $setup ($size MB)"
@@ -185,8 +185,8 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
-          $setup = "installer\out\ShortsStudio-Setup-$ver.exe"
-          $target = Join-Path $env:RUNNER_TEMP "ShortsStudioInstalled"
+          $setup = "installer\out\MuslimStudio-Setup-$ver.exe"
+          $target = Join-Path $env:RUNNER_TEMP "MuslimStudioInstalled"
           $logs = $env:SETUP_LOG_DIR
           New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
@@ -196,7 +196,7 @@ jobs:
           Write-Host "Kurulum cikis kodu: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { throw "Kurulum basarisiz (kod $($p.ExitCode))" }
 
-          $installedExe = Join-Path $target "ShortsStudio.exe"
+          $installedExe = Join-Path $target "MuslimStudio.exe"
           if (-not (Test-Path $installedExe)) { throw "Kurulu exe yok: $installedExe" }
           Write-Host "Kurulu exe: $installedExe"
 
@@ -210,6 +210,26 @@ jobs:
           Write-Host "=== 4) Kurulu exe: --selftest ==="
           & pwsh -NoProfile -File tools/smoke_test_exe.ps1 -DistDir $target
           if ($LASTEXITCODE -ne 0) { throw "Kurulu exe selftest basarisiz" }
+
+          Write-Host "=== 4b) Kurulu exe: --render-test (gercek uctan uca render) ==="
+          # v1.1.0: "cv2 arithm.cpp" çökmesi bu adımda yakalanır — her arka plan
+          # modu + müzik gerçekten kodlanır ve FFmpeg ile doğrulanır.
+          $renderLog = Join-Path $logs "render_test.log"
+          $rtOut = Join-Path $env:RUNNER_TEMP "rendertest"
+          & $installedExe --render-test --render-out $rtOut --log $renderLog
+          $rtCode = $LASTEXITCODE
+          $rtText = if (Test-Path $renderLog) { Get-Content $renderLog -Raw } else { "" }
+          Write-Host $rtText
+          if ($rtCode -ne 0 -or $rtText -notmatch "RENDER_TEST_RESULT=PASS") {
+            $key = ($rtText -split "`r?`n") |
+                   Where-Object { $_ -match "\[X\]|HATA|Sorun|Traceback|error" } |
+                   Select-Object -First 20
+            $msg = ($key -join "%0A").Replace("%", "%25").Replace("%250A", "%0A")
+            if (-not $msg) { $msg = "render-test basarisiz (kod $rtCode)" }
+            if ($msg.Length -gt 3000) { $msg = $msg.Substring(0, 3000) }
+            Write-Host "::error title=Render-test::$msg"
+            throw "Kurulu exe render testi basarisiz (kod $rtCode)"
+          }
 
           Write-Host "=== 5) Sessiz kaldirma ==="
           $uninst = Join-Path $target "unins000.exe"
@@ -240,8 +260,8 @@ jobs:
       - name: Setup exe'sini artifact olarak yükle
         uses: actions/upload-artifact@v4
         with:
-          name: ShortsStudio-Setup-${{ steps.ver.outputs.version }}
-          path: installer/out/ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe
+          name: MuslimStudio-Setup-${{ steps.ver.outputs.version }}
+          path: installer/out/MuslimStudio-Setup-${{ steps.ver.outputs.version }}.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -258,7 +278,7 @@ jobs:
             version-exe.log
             setup-logs/app.log*
             build/selftest.log
-            build/ShortsStudio/warn-ShortsStudio.txt
+            build/MuslimStudio/warn-MuslimStudio.txt
           if-no-files-found: ignore
           retention-days: 14
 
@@ -266,23 +286,23 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: installer/out/ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe
-          name: "Shorts Studio ${{ steps.ver.outputs.version }}"
+          files: installer/out/MuslimStudio-Setup-${{ steps.ver.outputs.version }}.exe
+          name: "Muslim Studio ${{ steps.ver.outputs.version }}"
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            ## Shorts Studio ${{ steps.ver.outputs.version }} — Windows (x64)
+            ## Muslim Studio ${{ steps.ver.outputs.version }} — Windows (x64)
 
             1080×1920 / 30 FPS YouTube Shorts üretici. Tamamen **ücretsiz** araçlarla çalışır.
 
             ### Kurulum
-            1. Aşağıdaki **ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe** dosyasını indirin.
+            1. Aşağıdaki **MuslimStudio-Setup-${{ steps.ver.outputs.version }}.exe** dosyasını indirin.
             2. Çalıştırın (yönetici izni gerekmez).
-            3. Kurulum bitince **"Shorts Studio'yu başlat"** işaretli gelir; kurulum hemen açılır.
+            3. Kurulum bitince **"Muslim Studio'yu başlat"** işaretli gelir; kurulum hemen açılır.
 
             Python kurmanız gerekmez; FFmpeg ve fontlar pakete dahildir.
-            Ayarlar `%APPDATA%\ShortsStudio`, günlükler `%LOCALAPPDATA%\ShortsStudio\logs` altında tutulur.
+            Ayarlar `%APPDATA%\MuslimStudio`, günlükler `%LOCALAPPDATA%\MuslimStudio\logs` altında tutulur.
 
             > SmartScreen "bilinmeyen yayımcı" uyarısı verirse: **Ek bilgi → Yine de çalıştır**
             > (kurulum imzasız açık kaynak derlemesidir).

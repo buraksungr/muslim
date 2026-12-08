@@ -14,8 +14,8 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.services import gemini  # noqa: E402
-from shorts_studio.services.cloudflare import CloudflareClient  # noqa: E402
+from muslim_studio.services import gemini  # noqa: E402
+from muslim_studio.services.cloudflare import CloudflareClient  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -278,7 +278,7 @@ def test_cloudflare_model_is_configurable() -> None:
     assert "flux-1-schnell" in client._url()
     custom = CloudflareClient("acc", "tok", model="@cf/stabilityai/stable-diffusion-xl-base-1.0")
     assert "stable-diffusion-xl" in custom._url()
-    from shorts_studio.services import cloudflare as cf
+    from muslim_studio.services import cloudflare as cf
 
     assert len(cf.SUGGESTED_IMAGE_MODELS) >= 2
 

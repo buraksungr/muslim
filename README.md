@@ -1,4 +1,4 @@
-# Shorts Studio — Ücretsiz YouTube Shorts Video Üretici (Windows)
+# Muslim Studio — Ücretsiz YouTube Shorts Video Üretici (Windows)
 
 Sıcak, loş, kehribar tonlu sinematik arka planlar üzerine **daktilo efektiyle**
 başlık + ayet listesi yazan, **1080×1920 / 9:16 / 30 FPS / MP4 (H.264)** videolar
@@ -21,18 +21,18 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[ShortsStudio-Setup-1.0.3.exe](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-Setup-1.0.3.exe)**
+1. **[MuslimStudio-Setup-1.0.3.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.0.3.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
-   (`%LOCALAPPDATA%\Programs\ShortsStudio`).
-3. Kurulumun sonunda **"Shorts Studio'yu başlat"** işaretli gelir; bırakırsanız
+   (`%LOCALAPPDATA%\Programs\MuslimStudio`).
+3. Kurulumun sonunda **"Muslim Studio'yu başlat"** işaretli gelir; bırakırsanız
    uygulama hemen açılır. Sonrasında Başlat menüsü / masaüstü kısayolundan açabilirsiniz.
 
 > **SmartScreen uyarısı:** Kurulum imzasız açık kaynak derlemesidir; Windows
 > "bilinmeyen yayımcı" diyebilir → **Ek bilgi → Yine de çalıştır**.
-> Kaldırmak için: **Ayarlar → Uygulamalar** veya Başlat menüsündeki *Shorts Studio'yu kaldır*.
+> Kaldırmak için: **Ayarlar → Uygulamalar** veya Başlat menüsündeki *Muslim Studio'yu kaldır*.
 
-Sorun mu var? Günlük dosyası: `%LOCALAPPDATA%\ShortsStudio\logs\app.log`
+Sorun mu var? Günlük dosyası: `%LOCALAPPDATA%\MuslimStudio\logs\app.log`
 
 ---
 
@@ -92,7 +92,7 @@ cd muslim
 py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python -m shorts_studio
+python -m muslim_studio
 ```
 
 İlk çalıştırmada `imageio-ffmpeg` paketi FFmpeg ikilisini (libx264 + aac) kendisi
@@ -101,18 +101,18 @@ indirir; **kullanıcı ayrıca FFmpeg kurmak zorunda değildir**.
 ### 2.2 Ortamı doğrula
 
 ```bat
-python -m shorts_studio --selftest
+python -m muslim_studio --selftest
 ```
 
 Çıktıda fontlar, FFmpeg, klasörler ve paketler kontrol edilir:
 
 ```
-Shorts Studio — kendi kendini test
+Muslim Studio — kendi kendini test
 ====================================================
  ✓ Font: EB Garamond / regular → EBGaramond-Regular.ttf
  ✓ Türkçe glif testi (İnşirah) genişlik: 187.4px
  ✓ FFmpeg: ...\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-....exe
- ✓ Veri klasörü: C:\Users\<kullanıcı>\AppData\Roaming\ShortsStudio
+ ✓ Veri klasörü: C:\Users\<kullanıcı>\AppData\Roaming\MuslimStudio
 ...
 Sonuç: TÜM KONTROLLER GEÇTİ
 ```
@@ -121,13 +121,13 @@ Sonuç: TÜM KONTROLLER GEÇTİ
 
 | Ne | Yer |
 |---|---|
-| Ayarlar (API anahtarları dahil) | `%APPDATA%\ShortsStudio\config.json` |
-| Arka plan kütüphanesi | `%APPDATA%\ShortsStudio\backgrounds\` |
-| Varsayılan çıktı | `%APPDATA%\ShortsStudio\output\` |
-| **Günlükler** | `%LOCALAPPDATA%\ShortsStudio\logs\app.log` (döner: 2 MB × 4) |
+| Ayarlar (API anahtarları dahil) | `%APPDATA%\MuslimStudio\config.json` |
+| Arka plan kütüphanesi | `%APPDATA%\MuslimStudio\backgrounds\` |
+| Varsayılan çıktı | `%APPDATA%\MuslimStudio\output\` |
+| **Günlükler** | `%LOCALAPPDATA%\MuslimStudio\logs\app.log` (döner: 2 MB × 4) |
 
 Program klasörüne **hiçbir şey yazılmaz** (kurulum klasörü salt okunur olabilir).
-Depodan çalıştırırken de aynı `%APPDATA%` yolu kullanılır; `SHORTS_STUDIO_HOME`
+Depodan çalıştırırken de aynı `%APPDATA%` yolu kullanılır; `MUSLIM_STUDIO_HOME`
 ortam değişkeni tüm kullanıcı verisi yolunu değiştirir (testler/CI kullanır).
 
 ---
@@ -249,7 +249,7 @@ Her video için ayrı müzik. Dört mod:
 |---|---|---|
 | **Yerleşik üretici** (varsayılan) | NumPy ile sentez: ney benzeri solo + drone (karar & beşli) + hafif def/bendir + uzun yumuşak yankı | **İnternetsiz**, telifsiz; 6 makam, karar seçilebilir, seed ile tekrarlanabilir |
 | **Lyria RealTime** | Google'ın gerçek zamanlı müzik modeli; ağırlıklı prompt ile üretir | **Deneysel**; mevcut Gemini anahtarını kullanır, ek anahtar/ücret gerekmez; erişim yoksa otomatik yerleşik üreticiye düşer |
-| **Kütüphane / kendi dosyanız** | `%APPDATA%\ShortsStudio\music\` altındaki müzikler (mp3, wav, ogg, m4a) | Kütüphaneye kopyalanır, kırpılır/döngüye alınır |
+| **Kütüphane / kendi dosyanız** | `%APPDATA%\MuslimStudio\music\` altındaki müzikler (mp3, wav, ogg, m4a) | Kütüphaneye kopyalanır, kırpılır/döngüye alınır |
 | **Müzik yok** | Sessiz video | — |
 
 * **Makamlar**: Hicaz, Rast, Hüseyni, Uşşak, Nihavend, Segâh — perdeler **cent**
@@ -339,11 +339,11 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.0.3`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `ShortsStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.0.3`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
-`build_windows.bat /ci` (PyInstaller `dist\ShortsStudio`) → içerik doğrulama →
+`build_windows.bat /ci` (PyInstaller `dist\MuslimStudio`) → içerik doğrulama →
 **gerçek kullanıcı senaryosu** (argümansız açılış: 15 sn sonra süreç ayakta,
 `MainWindowHandle != 0`, günlükte `Traceback` yok) → `--selftest` →
 `choco install innosetup` → `ISCC.exe /DAppVersion=<sürüm>` →
@@ -354,7 +354,7 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM shorts_studio/__init__.py içinde APP_VERSION = "1.0.3"
+REM muslim_studio/__init__.py içinde APP_VERSION = "1.0.3"
 git tag v1.0.3
 git push origin v1.0.3
 ```
@@ -368,7 +368,7 @@ build_windows.bat            REM etkileşimli (sonunda pause)
 build_windows.bat /ci        REM CI modu: pause yok, hata kodlarıyla çıkar
 ```
 
-Sonuç: **`dist\ShortsStudio\ShortsStudio.exe`** (tek klasör; tüm DLL'ler ve `_internal` yanında).
+Sonuç: **`dist\MuslimStudio\MuslimStudio.exe`** (tek klasör; tüm DLL'ler ve `_internal` yanında).
 
 ### 8.3 Yerelde kurulum exe'si (Inno Setup)
 
@@ -377,21 +377,21 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.3 installer\ShortsStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.3 installer\MuslimStudio.iss
 ```
 
-Çıktı: `installer\out\ShortsStudio-Setup-1.0.3.exe`
+Çıktı: `installer\out\MuslimStudio-Setup-1.0.3.exe`
 
-Kurulum betiği (`installer/ShortsStudio.iss`) özellikleri: yönetici izni gerekmez
-(`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\ShortsStudio`,
+Kurulum betiği (`installer/MuslimStudio.iss`) özellikleri: yönetici izni gerekmez
+(`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\MuslimStudio`,
 `lzma2/ultra64` sıkıştırma, Türkçe + İngilizce arayüz, Başlat menüsü kısayolu,
 isteğe bağlı masaüstü kısayolu (varsayılan işaretli), kurulum sonunda
-"Shorts Studio'yu başlat" ve kaldırıcı.
+"Muslim Studio'yu başlat" ve kaldırıcı.
 
 ## 9. Mimari
 
 ```
-shorts_studio/
+muslim_studio/
 ├── __main__.py            # giriş noktası + --selftest
 ├── config.py              # yollar, ayar dosyası (API anahtarları burada saklanır)
 ├── core/
@@ -470,14 +470,14 @@ ve 401 anahtar mesajları test edilir.
 
 | Belirti | Çözüm |
 |---|---|
-| `FFmpeg bulunamadı` | `pip install imageio-ffmpeg`; kurumsal proxy varsa `SHORTS_STUDIO_FFMPEG=C:\yol\ffmpeg.exe` ayarlayın. |
+| `FFmpeg bulunamadı` | `pip install imageio-ffmpeg`; kurumsal proxy varsa `MUSLIM_STUDIO_FFMPEG=C:\yol\ffmpeg.exe` ayarlayın. |
 | `Cloudflare: API token geçersiz (401)` | Token'da *Workers AI → Read* izni olmalı; Hesap kimliği 32 karakter hex olmalı. |
 | `429 kota aşıldı` | Ücretsiz günlük kota doldu; yarın tekrar deneyin veya prosedürel modu kullanın. |
 | Arka plan üretilmiyor, video yine çıkıyor | Beklenen davranış: otomatik **prosedürel yedek** devreye girer (uyarı gösterilir). |
-| Türkçe harfler kutu görünüyor | `python -m shorts_studio --selftest` ile font kontrolü yapın; `assets/fonts` klasörü eksik olmamalı. |
+| Türkçe harfler kutu görünüyor | `python -m muslim_studio --selftest` ile font kontrolü yapın; `assets/fonts` klasörü eksik olmamalı. |
 | Render çok yavaş | Ayarlar → Kodlayıcı hızı `veryfast`, CRF 20–22, önizleme kalitesi `low`. |
 | Önizleme boş | `Ctrl+P`; önizleme ilk seferde ~3 sn, sonra ~0,3 sn (önbellek). |
-| `.exe` başlamıyor | Önce **`%LOCALAPPDATA%\ShortsStudio\logs\app.log`** dosyasına bakın. Yoksa kurulumu onarın (kurulumu yeniden çalıştırın) veya `ShortsStudio.exe --selftest --with-gui --log selftest.log` çalıştırın. Antivirüs karantinası da olabilir. |
+| `.exe` başlamıyor | Önce **`%LOCALAPPDATA%\MuslimStudio\logs\app.log`** dosyasına bakın. Yoksa kurulumu onarın (kurulumu yeniden çalıştırın) veya `MuslimStudio.exe --selftest --with-gui --log selftest.log` çalıştırın. Antivirüs karantinası da olabilir. |
 | SmartScreen uyarısı | İmzasız açık kaynak derlemesi olduğu için normaldir: **Ek bilgi → Yine de çalıştır**. |
 | Başlatınca hata penceresi çıkıyor | Pencere günlük dosyasının yolunu gösterir; o dosyayı [issue](https://github.com/buraksungr/muslim/issues) olarak paylaşın. |
 | Ses eklenmiyor | `.mp3/.wav/.m4a/.aac/.ogg/.opus/.flac` desteklenir; dosya bozuksa uyarı verilip sessiz devam edilir. |

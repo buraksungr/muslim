@@ -95,6 +95,11 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         panel_x = margin
     else:
         panel_x = (width - panel_w) // 2
+    # Serbest konum (kullanıcı önizlemede sürüklediyse): panel merkezi taşınır,
+    # çerçeve içinde kalacak şekilde sınırlanır. Önizleme = render.
+    if spec.offset_x >= 0.0:
+        panel_x = int(round(spec.offset_x * width - panel_w / 2))
+        panel_x = max(margin // 2, min(width - panel_w - margin // 2, panel_x))
     content_w = panel_w - 2 * pad
 
     anchor = {"left": "la", "center": "ma", "right": "ra"}[spec.align]
@@ -145,7 +150,13 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
     body_h = len(flat) * line_h
     panel_h = head_h + body_h + 2 * pad + int(height * 0.012)
     panel_h = min(panel_h, int(height * PANEL_MAX_H_RATIO))
-    panel_y = max(int(height * 0.06), (height - panel_h) // 2)
+    if spec.offset_x >= 0.0 or spec.offset_y != 0.5:
+        # Dikey konum: kullanıcı seçimi (0 = üst, 1 = alt), çerçevede sınırlı
+        panel_y = int(round(spec.offset_y * height - panel_h / 2))
+        panel_y = max(int(height * 0.03), min(height - panel_h - int(height * 0.03),
+                                              panel_y))
+    else:
+        panel_y = max(int(height * 0.06), (height - panel_h) // 2)
 
     lines: list[TextLine] = []
     y = panel_y + pad

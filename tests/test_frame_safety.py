@@ -21,9 +21,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.core.models import VideoSpec  # noqa: E402
-from shorts_studio.core.renderer import preview_frame  # noqa: E402
-from shorts_studio.core.safe_draw import (  # noqa: E402
+from muslim_studio.core.models import VideoSpec  # noqa: E402
+from muslim_studio.core.renderer import preview_frame  # noqa: E402
+from muslim_studio.core.safe_draw import (  # noqa: E402
     add_layer, blend_over, intersect_roi, safe_add_weighted, safe_multiply,
 )
 

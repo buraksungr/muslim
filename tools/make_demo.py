@@ -20,10 +20,10 @@ sys.path.insert(0, str(ROOT))
 
 import cv2  # noqa: E402
 
-from shorts_studio.backgrounds import procedural  # noqa: E402
-from shorts_studio.core.models import VideoSpec  # noqa: E402
-from shorts_studio.core.renderer import preview_frame, render_video  # noqa: E402
-from shorts_studio.core.runner import JobContext  # noqa: E402
+from muslim_studio.backgrounds import procedural  # noqa: E402
+from muslim_studio.core.models import VideoSpec  # noqa: E402
+from muslim_studio.core.renderer import preview_frame, render_video  # noqa: E402
+from muslim_studio.core.runner import JobContext  # noqa: E402
 
 SAMPLE_BODY = (
     "Rabbin seni terk etmedi ve sana darılmadı.\n"
@@ -53,7 +53,7 @@ def demo_spec(duration: float = 17.0, preset: str = "archway") -> VideoSpec:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Shorts Studio demo üretici")
+    parser = argparse.ArgumentParser(description="Muslim Studio demo üretici")
     parser.add_argument("--out", default=str(ROOT / "demo_output"), help="çıktı klasörü")
     parser.add_argument("--duration", type=float, default=17.0)
     parser.add_argument("--preset", default="archway", choices=sorted(procedural.PRESETS))

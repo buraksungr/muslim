@@ -20,11 +20,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.core import music_audio, music_library  # noqa: E402
-from shorts_studio.core.music_builtin import (  # noqa: E402
+from muslim_studio.core import music_audio, music_library  # noqa: E402
+from muslim_studio.core.music_builtin import (  # noqa: E402
     SAMPLE_RATE, generate_music, normalize,
 )
-from shorts_studio.core.music_model import (  # noqa: E402
+from muslim_studio.core.music_model import (  # noqa: E402
     MAQAMS, MUSIC_MODES, MusicSpec, base_frequency, maqam_of, mood_of,
 )
 
@@ -197,7 +197,7 @@ def test_loop_truncates_long_source() -> None:
 # Kütüphane
 # --------------------------------------------------------------------------- #
 def test_library_save_list_remove(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
     audio = np.zeros((SR, 2), np.float32)
     track = music_library.save_generated(audio, SR, spec=MusicSpec(seed=42, maqam="rast"))
     assert track.exists and track.path.suffix == ".wav"
@@ -210,7 +210,7 @@ def test_library_save_list_remove(tmp_path, monkeypatch) -> None:
 
 
 def test_library_import_file_copies(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
     src = tmp_path / "kendi sarkim.mp3"
     src.write_bytes(b"\xff\xfb" + b"\x00" * 2048)
     track = music_library.import_file(src)
@@ -235,7 +235,7 @@ def test_wav_writer_produces_valid_pcm(tmp_path) -> None:
 # Render hattı: gerçek MP4'te ses akışı
 # --------------------------------------------------------------------------- #
 def _ffprobe_streams(path: Path) -> str:
-    from shorts_studio.core.writer import resolve_ffmpeg
+    from muslim_studio.core.writer import resolve_ffmpeg
 
     exe = resolve_ffmpeg()
     assert exe
@@ -245,9 +245,9 @@ def _ffprobe_streams(path: Path) -> str:
 
 @pytest.mark.slow
 def test_render_with_music_has_audio_stream(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
-    from shorts_studio.core.models import VideoSpec
-    from shorts_studio.core.renderer import render_video
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
+    from muslim_studio.core.models import VideoSpec
+    from muslim_studio.core.renderer import render_video
 
     spec = VideoSpec()
     spec.duration = 3.0
@@ -275,9 +275,9 @@ def test_render_with_music_has_audio_stream(tmp_path, monkeypatch) -> None:
 
 @pytest.mark.slow
 def test_render_without_music_is_silent(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
-    from shorts_studio.core.models import VideoSpec
-    from shorts_studio.core.renderer import render_video
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
+    from muslim_studio.core.models import VideoSpec
+    from muslim_studio.core.renderer import render_video
 
     spec = VideoSpec()
     spec.duration = 2.0
@@ -290,9 +290,9 @@ def test_render_without_music_is_silent(tmp_path, monkeypatch) -> None:
 @pytest.mark.slow
 def test_render_mixes_ambience_and_music(tmp_path, monkeypatch) -> None:
     """Ambiyans + müzik aynı AAC kanalında harmanlanmalı (klip yok)."""
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
-    from shorts_studio.core.models import VideoSpec
-    from shorts_studio.core.renderer import render_video
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
+    from muslim_studio.core.models import VideoSpec
+    from muslim_studio.core.renderer import render_video
 
     ambience = tmp_path / "amb.wav"
     music_library.write_wav(ambience, np.full((SR, 2), 0.4, np.float32), SR)
@@ -322,7 +322,7 @@ def test_legacy_project_without_music_loads_with_defaults(tmp_path) -> None:
     """Eski (şema 1) projeler “music” alanı olmadan da açılmalı."""
     import json
 
-    from shorts_studio.core.models import Project, VideoSpec
+    from muslim_studio.core.models import Project, VideoSpec
 
     spec = VideoSpec().to_dict()
     spec.pop("music", None)                       # v1.0.2 ve öncesi
@@ -334,7 +334,7 @@ def test_legacy_project_without_music_loads_with_defaults(tmp_path) -> None:
 
 
 def test_music_spec_survives_json(tmp_path) -> None:
-    from shorts_studio.core.models import Project, VideoSpec
+    from muslim_studio.core.models import Project, VideoSpec
 
     project = Project()
     spec = VideoSpec()
@@ -354,9 +354,9 @@ def test_music_spec_survives_json(tmp_path) -> None:
 @pytest.mark.slow
 def test_render_library_mode_loops_short_file(tmp_path, monkeypatch) -> None:
     """Kütüphane modunda kısa dosya video süresine döngüyle uzatılmalı."""
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
-    from shorts_studio.core.models import VideoSpec
-    from shorts_studio.core.renderer import render_video, resolve_music
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
+    from muslim_studio.core.models import VideoSpec
+    from muslim_studio.core.renderer import render_video, resolve_music
 
     # 0,5 sn'lik kısa bir parça
     sr = SR
@@ -397,9 +397,9 @@ def test_render_library_mode_loops_short_file(tmp_path, monkeypatch) -> None:
 
 
 def test_resolve_music_returns_empty_for_none_mode(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("SHORTS_STUDIO_HOME", str(tmp_path))
-    from shorts_studio.core.models import VideoSpec
-    from shorts_studio.core.renderer import resolve_music
+    monkeypatch.setenv("MUSLIM_STUDIO_HOME", str(tmp_path))
+    from muslim_studio.core.models import VideoSpec
+    from muslim_studio.core.renderer import resolve_music
 
     class Ctx:
         def progress(self, *a, **k):

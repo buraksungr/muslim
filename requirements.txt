@@ -1,4 +1,4 @@
-# Shorts Studio — çalışma zamanı bağımlılıkları
+# Muslim Studio — çalışma zamanı bağımlılıkları
 # Tamamı ücretsiz/açık kaynak; ücretli API, lisans veya servis yoktur.
 #
 # Kurulum (Windows):

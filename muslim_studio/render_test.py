@@ -23,7 +23,7 @@ def _out(message: str = "") -> None:
     except Exception:                       # noqa: BLE001
         pass
     try:
-        from shorts_studio import logging_setup
+        from muslim_studio import logging_setup
 
         logging_setup.log_line(message)
     except Exception:                       # noqa: BLE001
@@ -55,7 +55,7 @@ def _fixture_image(path: Path, width: int, height: int, *, warm: bool = True) ->
 
 def _probe(path: Path) -> dict:
     """``ffprobe`` benzeri bilgi: FFmpeg ``-i`` çıktısını ayrıştırır."""
-    from shorts_studio.core.writer import resolve_ffmpeg
+    from muslim_studio.core.writer import resolve_ffmpeg
 
     exe = resolve_ffmpeg()
     if not exe:
@@ -84,7 +84,7 @@ def _probe(path: Path) -> dict:
 
 
 def _build_spec(kind: str, image: Path | None, music: bool, duration: float):
-    from shorts_studio.core.models import VideoSpec
+    from muslim_studio.core.models import VideoSpec
 
     spec = VideoSpec()
     spec.duration = float(duration)
@@ -113,8 +113,8 @@ def _build_spec(kind: str, image: Path | None, music: bool, duration: float):
 def run_render_test(output_dir: str | Path | None = None, duration: float = 3.0,
                     keep: bool = False) -> int:
     """Tüm arka plan modlarını + müziği render eder; ffprobe ile doğrular."""
-    from shorts_studio import APP_VERSION
-    from shorts_studio.core.renderer import preview_frame, render_video
+    from muslim_studio import APP_VERSION
+    from muslim_studio.core.renderer import preview_frame, render_video
 
     started = time.time()
     root = Path(output_dir) if output_dir else Path(tempfile.mkdtemp(prefix="muslim_render_"))

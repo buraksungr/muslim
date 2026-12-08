@@ -386,8 +386,13 @@ def blur_fill_to_vertical(image: np.ndarray, width: int, height: int) -> np.ndar
     return canvas
 
 
-def fit_cover(image: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Oranı koruyarak kutuyu tamamen dolduracak şekilde kırp-ölçekle."""
+def fit_cover(image: np.ndarray, width: int, height: int,
+              focus_x: float = 0.5, focus_y: float = 0.5) -> np.ndarray:
+    """Oranı koruyarak kutuyu tamamen dolduracak şekilde kırp-ölçekle.
+
+    ``focus_x``/``focus_y`` (0..1): kırpma merkezini kaydırır (kullanıcı görseli
+    sürükleyerek konumlandırır). 0.5 = ortalı.
+    """
     if image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
     elif image.shape[2] == 4:
@@ -396,8 +401,12 @@ def fit_cover(image: np.ndarray, width: int, height: int) -> np.ndarray:
     nw = int(round(image.shape[1] * scale))
     nh = int(round(image.shape[0] * scale))
     resized = cv2.resize(image, (nw, nh), interpolation=cv2.INTER_LANCZOS4 if scale > 1 else cv2.INTER_AREA)
-    x0 = max(0, (nw - width) // 2)
-    y0 = max(0, (nh - height) // 2)
+    fx = float(min(1.0, max(0.0, focus_x)))
+    fy = float(min(1.0, max(0.0, focus_y)))
+    x0 = int(round((nw - width) * fx))
+    y0 = int(round((nh - height) * fy))
+    x0 = max(0, min(nw - width, x0))
+    y0 = max(0, min(nh - height, y0))
     out = resized[y0:y0 + height, x0:x0 + width]
     if out.shape[0] != height or out.shape[1] != width:
         out = cv2.resize(out, (width, height))

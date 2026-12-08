@@ -69,7 +69,7 @@ class CloudflareClient:
         #: Model adı Ayarlar'dan değiştirilebilir (Cloudflare modelleri kaldırılabilir)
         self.model = (model or MODEL_FLUX).strip()
         self.session = session or requests.Session()
-        self.session.headers.update({"User-Agent": "ShortsStudio/1.0"})
+        self.session.headers.update({"User-Agent": "MuslimStudio/1.0"})
 
     def configured(self) -> bool:
         return bool(self.account_id and self.api_token)

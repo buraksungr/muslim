@@ -1,13 +1,13 @@
 """Yol yönetimi ve yerel ayar dosyası.
 
 Hiçbir API anahtarı kodda sabit değildir. Anahtarlar kullanıcının makinesinde
-``%APPDATA%\\ShortsStudio\\config.json`` (Windows) altında tutulur.
+``%APPDATA%\\MuslimStudio\\config.json`` (Windows) altında tutulur.
 
 Kurallar:
-  * **Ayarlar/projeler** → ``%APPDATA%\\ShortsStudio`` (program klasörüne asla
+  * **Ayarlar/projeler** → ``%APPDATA%\\MuslimStudio`` (program klasörüne asla
     yazılmaz; kurulum klasörü salt okunur olabilir).
-  * **Günlükler** → ``%LOCALAPPDATA%\\ShortsStudio\\logs`` (bkz. ``logging_setup``).
-  * ``SHORTS_STUDIO_HOME`` ortam değişkeni tüm kullanıcı verisi yolunu değiştirir
+  * **Günlükler** → ``%LOCALAPPDATA%\\MuslimStudio\\logs`` (bkz. ``logging_setup``).
+  * ``MUSLIM_STUDIO_HOME`` ortam değişkeni tüm kullanıcı verisi yolunu değiştirir
     (testler ve CI bunu kullanır).
 """
 from __future__ import annotations
@@ -34,11 +34,11 @@ def bundle_dir() -> Path:
 def app_home() -> Path:
     """Kullanıcı verilerinin (ayar, arka plan, çıktı) tutulduğu yazılabilir dizin.
 
-    Windows'ta ``%APPDATA%\\ShortsStudio``. Paketlenmiş olsun olmasın aynı yer
+    Windows'ta ``%APPDATA%\\MuslimStudio``. Paketlenmiş olsun olmasın aynı yer
     kullanılır: program klasörü (``Program Files`` / ``%LOCALAPPDATA%\\Programs``)
     salt okunur olabilir. Geliştirme sırasında da bu yol geçerlidir.
     """
-    from shorts_studio.logging_setup import app_data_root
+    from muslim_studio.logging_setup import app_data_root
 
     home = app_data_root()
     try:
@@ -47,7 +47,7 @@ def app_home() -> Path:
         # Son çare: geçici klasör (yine de çalışsın)
         import tempfile
 
-        home = Path(tempfile.gettempdir()) / "ShortsStudio"
+        home = Path(tempfile.gettempdir()) / "MuslimStudio"
         home.mkdir(parents=True, exist_ok=True)
     return home
 

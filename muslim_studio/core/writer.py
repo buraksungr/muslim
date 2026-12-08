@@ -25,13 +25,13 @@ class WriterError(RuntimeError):
 def resolve_ffmpeg() -> str | None:
     """FFmpeg ikilisini şu sırayla arar:
 
-    1. ``SHORTS_STUDIO_FFMPEG`` ortam değişkeni
+    1. ``MUSLIM_STUDIO_FFMPEG`` ortam değişkeni
     2. PyInstaller paketi: ``sys._MEIPASS/imageio_ffmpeg/binaries`` (Windows'ta .exe)
        — bu klasör spec dosyasında açıkça ``datas`` olarak eklenir
     3. ``imageio_ffmpeg.get_ffmpeg_exe()`` (kurulu paket / sistem)
     4. Sistem PATH'indeki ``ffmpeg``
     """
-    env = os.environ.get("SHORTS_STUDIO_FFMPEG")
+    env = os.environ.get("MUSLIM_STUDIO_FFMPEG")
     if env and Path(env).exists():
         return env
 
@@ -75,7 +75,7 @@ def _ffmpeg_exe() -> str:
     if not exe:
         raise WriterError(
             "FFmpeg bulunamadı. `pip install imageio-ffmpeg` kurun ya da "
-            "SHORTS_STUDIO_FFMPEG ortam değişkeniyle ffmpeg yolunu belirtin."
+            "MUSLIM_STUDIO_FFMPEG ortam değişkeniyle ffmpeg yolunu belirtin."
         )
     return exe
 

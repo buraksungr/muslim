@@ -3,7 +3,7 @@
 Konsolsuz (``console=False``) PyInstaller paketinde ``sys.stdout`` ve
 ``sys.stderr`` **None**'dır. Bu modül:
 
-* ``%LOCALAPPDATA%\\ShortsStudio\\logs\\app.log`` dosyasına döner (rotating) yazı yazar,
+* ``%LOCALAPPDATA%\\MuslimStudio\\logs\\app.log`` dosyasına döner (rotating) yazı yazar,
 * ``sys.stdout``/``sys.stderr`` None ise bunları aynı günlüğe yönlendirir
   (``faulthandler``, ``print``, alt süreçler ve üçüncü parti kodlar çökmesin),
 * yakalanmamış istisnaları günlüğe yazar ve kullanıcıya
@@ -23,7 +23,7 @@ import sys
 import traceback
 from pathlib import Path
 
-LOGGER_NAME = "shorts_studio"
+LOGGER_NAME = "muslim_studio"
 LOG_FILE_NAME = "app.log"
 MAX_BYTES = 2 * 1024 * 1024
 BACKUP_COUNT = 3
@@ -40,36 +40,89 @@ def is_windows() -> bool:
 
 
 def app_data_root() -> Path:
-    """Ayarlar ve projeler: ``%APPDATA%\\ShortsStudio``.
+    """Ayarlar ve projeler: ``%APPDATA%\\MuslimStudio``.
 
     Program klasörüne **hiçbir zaman** yazılmaz (kurulum klasörü salt okunur
-    olabilir). ``SHORTS_STUDIO_HOME`` ortam değişkeni testler için geçersiz kılar.
+    olabilir). ``MUSLIM_STUDIO_HOME`` ortam değişkeni testler için geçersiz kılar.
     """
-    env = os.environ.get("SHORTS_STUDIO_HOME")
+    env = os.environ.get("MUSLIM_STUDIO_HOME")
     if env:
         return Path(env).expanduser()
     if is_windows():
         base = os.environ.get("APPDATA") or os.environ.get("USERPROFILE")
         if base:
-            return Path(base) / "ShortsStudio"
+            target = Path(base) / "MuslimStudio"
+            migrate_legacy_data(target)
+            return target
     # Windows dışı (geliştirme) ve APPDATA yoksa
     base = os.environ.get("XDG_CONFIG_HOME")
     root = Path(base) if base else Path.home() / ".config"
-    return root / "ShortsStudio"
+    return root / "MuslimStudio"
+
+
+def migrate_legacy_data(target: Path | None = None) -> bool:
+    """Eski "Shorts Studio" verisini yeni klasöre **bir kez** taşır.
+
+    v1.1.0'da uygulama adı değişti (``%APPDATA%\\ShortsStudio`` →
+    ``%APPDATA%\\MuslimStudio``). Kullanıcı API anahtarlarını, arka plan ve
+    müzik kütüphanesini kaybetmesin diye:
+
+    * Eski klasör varsa ve yeni klasörde ``config.json`` yoksa → kopyala.
+    * Şema/sürüm damgası yazılır (``migrated_from``) ki ikinci kez çalışmasın.
+    * Eski klasör **silinmez** (kullanıcı verisi); yalnızca kopyalanır.
+    * Hata olursa sessizce yeni klasörle devam edilir (uygulama açılır).
+    """
+    import shutil
+
+    if target is None:
+        base = os.environ.get("APPDATA") or os.environ.get("USERPROFILE")
+        target = Path(base) / "MuslimStudio" if base else None
+    if target is None:
+        return False
+    marker = target / "migrated_from.json"
+    old = target.parent / "ShortsStudio"
+    try:
+        if marker.exists() or not old.is_dir():
+            return False
+        if (target / "config.json").exists():
+            # Kullanıcı zaten yeni sürümü kullanmış: dokunma, yalnızca işaretle
+            marker.write_text('{"from": "ShortsStudio", "action": "skipped"}', encoding="utf-8")
+            return False
+        target.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for source in old.rglob("*"):
+            if not source.is_file():
+                continue
+            rel = source.relative_to(old)
+            dest = target / rel
+            if dest.exists():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(source, dest)
+                copied += 1
+            except OSError:
+                continue
+        marker.write_text(
+            '{"from": "ShortsStudio", "action": "copied", "files": %d}' % copied,
+            encoding="utf-8")
+        return copied > 0
+    except OSError:
+        return False
 
 
 def local_app_data_root() -> Path:
-    """Günlükler (ve isteğe bağlı önbellek): ``%LOCALAPPDATA%\\ShortsStudio``."""
-    env = os.environ.get("SHORTS_STUDIO_HOME")
+    """Günlükler (ve isteğe bağlı önbellek): ``%LOCALAPPDATA%\\MuslimStudio``."""
+    env = os.environ.get("MUSLIM_STUDIO_HOME")
     if env:
         return Path(env).expanduser()
     if is_windows():
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         if base:
-            return Path(base) / "ShortsStudio"
+            return Path(base) / "MuslimStudio"
     base = os.environ.get("XDG_STATE_HOME")
     root = Path(base) if base else Path.home() / ".local" / "state"
-    return root / "ShortsStudio"
+    return root / "MuslimStudio"
 
 
 def logs_dir() -> Path:
@@ -82,7 +135,7 @@ def logs_dir() -> Path:
         # Son çare: geçici klasör
         import tempfile
 
-        path = Path(tempfile.gettempdir()) / "ShortsStudio" / "logs"
+        path = Path(tempfile.gettempdir()) / "MuslimStudio" / "logs"
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -213,7 +266,7 @@ def setup_logging(log_file: str | Path | None = None, *, force: bool = False) ->
     if path is not None:
         try:
             logger.info("=" * 60)
-            logger.info("Shorts Studio oturumu başladı (pid=%s, python=%s)",
+            logger.info("Muslim Studio oturumu başladı (pid=%s, python=%s)",
                         os.getpid(), sys.version.split()[0])
             logger.info("Günlük: %s", path)
         except Exception:  # noqa: BLE001
@@ -282,7 +335,7 @@ def install_exception_hooks() -> None:
         except Exception:  # noqa: BLE001
             pass
         show_error_dialog(
-            "Shorts Studio — beklenmeyen hata",
+            "Muslim Studio — beklenmeyen hata",
             f"{exc_type.__name__}: {exc}\n\n{detail[-1200:]}",
             current_log_path,
         )

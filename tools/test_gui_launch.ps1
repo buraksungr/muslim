@@ -5,8 +5,8 @@
 # çökmesini yakalar.
 #
 # Kullanım:
-#   pwsh -File tools/test_gui_launch.ps1 -Exe "dist\ShortsStudio\ShortsStudio.exe"
-#   pwsh -File tools/test_gui_launch.ps1 -Exe "$env:LOCALAPPDATA\Programs\ShortsStudio\ShortsStudio.exe" -LogDir "$env:TEMP\sslogs"
+#   pwsh -File tools/test_gui_launch.ps1 -Exe "dist\MuslimStudio\MuslimStudio.exe"
+#   pwsh -File tools/test_gui_launch.ps1 -Exe "$env:LOCALAPPDATA\Programs\MuslimStudio\MuslimStudio.exe" -LogDir "$env:TEMP\sslogs"
 #
 # Kontroller:
 #   1. Süreç argümansız başlatılır (konsol yok).
@@ -32,12 +32,12 @@ function Emit-Error([string]$title, [string]$message) {
 }
 
 function Get-CandidateLogDirs([string]$dir) {
-    # Uygulama günlüğü şu sırayla yazar: SETUP_LOG_DIR → %LOCALAPPDATA%\ShortsStudio\logs
+    # Uygulama günlüğü şu sırayla yazar: SETUP_LOG_DIR → %LOCALAPPDATA%\MuslimStudio\logs
     $list = @()
     if ($dir) { $list += $dir }
     if ($env:SETUP_LOG_DIR) { $list += $env:SETUP_LOG_DIR }
-    if ($env:LOCALAPPDATA) { $list += (Join-Path $env:LOCALAPPDATA "ShortsStudio\logs") }
-    if ($env:APPDATA) { $list += (Join-Path $env:APPDATA "ShortsStudio\logs") }
+    if ($env:LOCALAPPDATA) { $list += (Join-Path $env:LOCALAPPDATA "MuslimStudio\logs") }
+    if ($env:APPDATA) { $list += (Join-Path $env:APPDATA "MuslimStudio\logs") }
     return $list
 }
 
@@ -60,7 +60,7 @@ if (-not (Test-Path $exePath)) {
 # (Workflow SETUP_LOG_DIR tanımlar; uygulama onu %LOCALAPPDATA%'ya tercih eder.)
 if (-not $LogDir) {
     if ($env:SETUP_LOG_DIR) { $LogDir = $env:SETUP_LOG_DIR }
-    else { $LogDir = Join-Path $env:LOCALAPPDATA "ShortsStudio\logs" }
+    else { $LogDir = Join-Path $env:LOCALAPPDATA "MuslimStudio\logs" }
 }
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $env:SETUP_LOG_DIR = $LogDir

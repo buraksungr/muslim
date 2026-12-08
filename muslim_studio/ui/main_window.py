@@ -992,7 +992,7 @@ class MainWindow(QMainWindow):
 
         from ..core.music_library import write_wav
 
-        path = Path(tempfile.gettempdir()) / "shorts_studio_preview.wav"
+        path = Path(tempfile.gettempdir()) / "muslim_studio_preview.wav"
         try:
             write_wav(path, audio, sample_rate)
         except OSError as exc:
@@ -1856,7 +1856,7 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Proje aç", str(self.settings.get("last_project_dir") or app_home()),
-            "Shorts Studio projesi (*.json);;Tüm dosyalar (*)")
+            "Muslim Studio projesi (*.json);;Tüm dosyalar (*)")
         if not path:
             return
         try:
@@ -1884,7 +1884,7 @@ class MainWindow(QMainWindow):
         if save_as or path is None:
             suggested = str(self.project_path or (app_home() / f"{self.project.name}.json"))
             chosen, _ = QFileDialog.getSaveFileName(
-                self, "Projeyi kaydet", suggested, "Shorts Studio projesi (*.json)")
+                self, "Projeyi kaydet", suggested, "Muslim Studio projesi (*.json)")
             if not chosen:
                 return False
             path = Path(chosen)
