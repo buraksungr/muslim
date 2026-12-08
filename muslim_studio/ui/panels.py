@@ -1185,6 +1185,8 @@ class SettingsPanel(SectionPanel):
     open_data = Signal()
     open_about = Signal()
     check_audio = Signal()
+    #: Önizleme kalitesi değişti (anahtar)
+    preview_quality_changed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1201,6 +1203,27 @@ class SettingsPanel(SectionPanel):
         self.btn_keys.clicked.connect(self.open_dialogs)
         av.addWidget(self.btn_keys)
         layout.addWidget(api)
+
+        preview = QGroupBox("Önizleme ve önbellek")
+        pv = QVBoxLayout(preview)
+        pv.setContentsMargins(10, 12, 10, 8)
+        pv.setSpacing(8)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Video önizleme kalitesi"))
+        self.preview_combo = QComboBox()
+        self.preview_combo.addItem("Hızlı · 360×640", "fast")
+        self.preview_combo.addItem("Dengeli · 540×960 (önerilen)", "standard")
+        self.preview_combo.addItem("Keskin · 720×1280", "sharp")
+        row.addWidget(self.preview_combo, 1)
+        pv.addLayout(row)
+        self.btn_clear_cache = button("Önizleme önbelleğini temizle",
+                                      tooltip="cache/preview altındaki proxy dosyaları silinir")
+        self.btn_clear_cache.clicked.connect(self.clear_preview_cache)
+        pv.addWidget(self.btn_clear_cache)
+        self.cache_label = hint("")
+        pv.addWidget(self.cache_label)
+        layout.addWidget(preview)
 
         folders = QGroupBox("Klasörler")
         fv = QVBoxLayout(folders)
@@ -1241,6 +1264,33 @@ class SettingsPanel(SectionPanel):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll_wrap(page))
+
+    def load_preview_quality(self, value: str) -> None:
+        index = self.preview_combo.findData(value)
+        self.preview_combo.setCurrentIndex(max(0, index))
+        self.preview_combo.currentIndexChanged.connect(
+            lambda *_: self.preview_quality_changed.emit(
+                self.preview_combo.currentData() or "standard"))
+
+    def clear_preview_cache(self) -> int:
+        """Önizleme proxy'lerini siler; kaç dosya silindiğini yazar."""
+        from ..core.preview_video import preview_dir
+
+        removed = 0
+        folder = preview_dir()
+        for path in folder.glob("*.mp4"):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+        for path in folder.glob("*.part.mp4"):
+            path.unlink(missing_ok=True)
+        self.cache_label.setText(f"{removed} önizleme dosyası silindi.")
+        return removed
+
+    def set_cache_label(self, text: str) -> None:
+        self.cache_label.setText(text)
 
     def set_summary(self, keys: str, paths: str, audio: str) -> None:
         self.keys_label.setText(keys)

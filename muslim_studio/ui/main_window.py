@@ -303,6 +303,8 @@ class MainWindow(FramelessWindow):
         settings.open_logs.connect(self._open_logs)
         settings.open_about.connect(self._open_about)
         settings.check_audio.connect(self._test_audio)
+        settings.preview_quality_changed.connect(self._on_preview_quality_changed)
+        settings.load_preview_quality(self.settings.get("preview_quality", "standard"))
 
         self.preview.text_moved.connect(self._on_text_moved)
         self.preview.drag_started.connect(lambda: self.preview.clear_text_drag())
@@ -573,12 +575,16 @@ class MainWindow(FramelessWindow):
             return
         self._collect_spec()
         spec = self.spec.copy()
-        size = PREVIEW_SIZES.get(self.settings.get("preview_quality", "medium"),
-                                 PREVIEW_SIZES["medium"])
+        still_quality = {"fast": "low", "standard": "medium", "sharp": "high"}.get(
+            str(self.settings.get("preview_quality", "standard")).lower(),
+            self.settings.get("preview_quality", "medium"))
+        size = PREVIEW_SIZES.get(still_quality, PREVIEW_SIZES["medium"])
         ratio = self.ratio_slider.value() / 100.0
-        fast = self.settings.get("preview_quality", "medium") != "high"
-        quality = self.settings.get("preview_quality", "medium")
-        proxy_size = "fast" if quality == "low" else "standard"
+        fast = still_quality != "high"
+        quality = str(self.settings.get("preview_quality", "standard")).lower()
+        # Eski değerler (low/medium/high) ve yeni değerler (fast/standard/sharp)
+        proxy_size = {"low": "fast", "fast": "fast", "sharp": "sharp",
+                      "high": "sharp"}.get(quality, "standard")
         settings_snapshot = dict(self.settings)
         self.btn_preview.setEnabled(False)
         self._set_status("Önizleme hazırlanıyor…")
@@ -1503,6 +1509,14 @@ class MainWindow(FramelessWindow):
         else:
             self._open_path(app_home() / "logs")
 
+    def _on_preview_quality_changed(self, value: str) -> None:
+        self.settings["preview_quality"] = value
+        try:
+            save_settings(self.settings)
+        except OSError as exc:
+            self._log(f"Ayar kaydedilemedi: {exc}")
+        self._set_status(f"Önizleme kalitesi: {value}")
+
     def _refresh_settings_summary(self) -> None:
         from .audio_player import describe_backends
 
@@ -1577,6 +1591,10 @@ class MainWindow(FramelessWindow):
         except (OSError, ValueError):
             pass
         self.player.cleanup()
+        try:
+            self.video_player.cleanup()          # QMediaPlayer + kaynağı bırak
+        except Exception:                        # noqa: BLE001 - kapanışı engellemesin
+            pass
         # Zamanlayıcıları durdur, çalışan işçileri bekle:
         # pencere kapanırken QThread'in yok edilmesi çökme sebebidir.
         self._autosave_timer.stop()
