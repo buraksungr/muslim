@@ -72,7 +72,7 @@ echo [4/5] Ortam testi (kaynak)...
 "%VPY%" -m shorts_studio --selftest
 if errorlevel 1 echo [UYARI] Kaynak testinde eksikler var; paketleme yine denenecek.
 
-REM 5) PyInstaller
+REM 5) PyInstaller (6.x: cipher kaldirildi, spec bu surume gore yazildi)
 echo [5/5] PyInstaller ile paketleniyor...
 "%VPY%" -m PyInstaller shorts_studio.spec --noconfirm --clean
 if errorlevel 1 (
@@ -84,6 +84,11 @@ if not exist "dist\ShortsStudio\ShortsStudio.exe" (
     echo [HATA] dist\ShortsStudio\ShortsStudio.exe olusmadi.
     goto fail
 )
+
+REM 5b) Paket icerigi: FFmpeg + fontlar + Qt platform eklentisi
+echo Paket icerigi dogrulaniyor...
+"%VPY%" "tools\verify_bundle.py" "dist\ShortsStudio"
+if errorlevel 1 goto fail
 
 echo.
 echo ===================================================
