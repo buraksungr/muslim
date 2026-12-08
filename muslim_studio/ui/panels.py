@@ -355,6 +355,16 @@ class LookPanel(SectionPanel):
         self.weight_combo.addItem("Yarı kalın", "semibold")
         self.weight_combo.addItem("İtalik", "italic")
         tf.addRow("Ağırlık", self.weight_combo)
+        # Metin açığa çıkarma: v1.2.1 — imleç/daktilo yok, yalnızca bu iki biçim
+        from ..core.models import REVEAL_MODES
+
+        self.reveal_combo = QComboBox()
+        for key, label in REVEAL_MODES.items():
+            self.reveal_combo.addItem(label, key)
+        self.reveal_combo.setToolTip(
+            "Akıcı: satır soldan sağa yumuşak bir maske ile açılır.\n"
+            "Kelime kelime: her kelime 250 ms'de belirir.")
+        tf.addRow("Yazı akışı", self.reveal_combo)
         self.body_size = QSpinBox()
         self.body_size.setRange(20, 120)
         tf.addRow("Metin boyutu", self.body_size)
@@ -458,6 +468,7 @@ class LookPanel(SectionPanel):
         self.body_size.valueChanged.connect(self._emit)
         self.align_combo.currentIndexChanged.connect(self._emit)
         self.position_combo.currentIndexChanged.connect(self._emit)
+        self.reveal_combo.currentIndexChanged.connect(self._emit)
         self.safe_area_check.toggled.connect(self._emit)
         self.panel_check.toggled.connect(self._emit)
         self.panel_strength.valueChanged.connect(self._on_panel_strength)
@@ -511,6 +522,8 @@ class LookPanel(SectionPanel):
             text = spec.text
             self.font_combo.setCurrentIndex(max(0, self.font_combo.findData(text.font_family)))
             self.weight_combo.setCurrentIndex(max(0, self.weight_combo.findData(text.font_weight)))
+            self.reveal_combo.setCurrentIndex(
+                max(0, self.reveal_combo.findData(getattr(text, "reveal_mode", "flow"))))
             self.body_size.setValue(int(text.body_size))
             self.align_combo.setCurrentIndex(max(0, self.align_combo.findData(text.align)))
             self.position_combo.setCurrentIndex(
@@ -541,6 +554,7 @@ class LookPanel(SectionPanel):
         m.glow_strength = float(self.glow_strength.value())
         spec.text.font_family = self.font_combo.currentData() or "EB Garamond"
         spec.text.font_weight = self.weight_combo.currentData() or "regular"
+        spec.text.reveal_mode = self.reveal_combo.currentData() or "flow"
         spec.text.body_size = int(self.body_size.value())
         spec.text.align = self.align_combo.currentData() or "center"
         spec.text.position = self.position_combo.currentData() or "right"
@@ -786,7 +800,7 @@ class MusicPanel(SectionPanel):
         self._search_results = list(results or [])
         self.search_list.clear()
         for index, item in enumerate(self._search_results):
-            row = QListWidgetItem("♪  " + item.label())
+            row = QListWidgetItem(item.label())
             row.setData(Qt.UserRole, index)
             row.setToolTip(f"{item.license_label()} · {item.source} · "
                            f"{item.page_url or item.audio_url}")

@@ -184,6 +184,10 @@ class RotationOutcome:
     error: str = ""
     tried: list = field(default_factory=list)
     exhausted: bool = False
+    #: Denenen anahtarların hata sınıfı (``auth`` / ``quota`` / ``network`` …)
+    kinds: list = field(default_factory=list)
+    #: Denenen anahtarlardan gelen hata metinleri (teknik ayrıntı)
+    errors: list = field(default_factory=list)
 
 
 class KeyRotator:
@@ -201,6 +205,8 @@ class KeyRotator:
     def __init__(self, keys: list[ApiKey], *, on_change=None):
         self.keys = keys
         self.on_change = on_change
+        #: Anahtarlar oku/yaz sırasında okunuyor mu? (testler ve salt-okunur profiller)
+        self.persist = True
 
     # ------------------------------------------------------------------ #
     def ordered(self, now: float | None = None) -> list[ApiKey]:
@@ -224,6 +230,9 @@ class KeyRotator:
                 return outcome
             except Exception as exc:            # noqa: BLE001 - sınıflandırılır
                 kind = getattr(exc, "kind", "") or ""
+                outcome.kinds.append(kind or "other")
+                #: Kullanıcıya gösterilecek ayrıntılar (ham sunucu metinleri)
+                outcome.errors.append(str(exc))
                 quota_kind = getattr(exc, "quota_kind", "") or (
                     "zero_limit" if getattr(exc, "zero_limit", False) else "")
                 message = str(exc)
@@ -258,6 +267,8 @@ class KeyRotator:
         return "\n".join(lines)
 
     def _notify(self) -> None:
+        if not self.persist:
+            return
         if callable(self.on_change):
             try:
                 self.on_change(self.keys)

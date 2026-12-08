@@ -36,6 +36,7 @@ from ..core import drafts as drafts_mod
 from ..core import templates as templates_mod
 from ..core.models import Project, VideoSpec, default_project
 from ..core.renderer import preview_frame
+from . import icons
 from .dialogs import AboutDialog, QuranDialog, SettingsDialog
 from .frameless import FramelessWindow, TitleBar
 from .panels import (ContentPanel, DraftsPanel, LookPanel, MusicPanel,
@@ -133,7 +134,9 @@ class MainWindow(FramelessWindow):
         self.item_label.setProperty("role", "section")
         header.addWidget(self.item_label)
         header.addStretch(1)
-        self.btn_music = QPushButton("♪")
+        self.btn_music = QPushButton()
+        self.btn_music.setIcon(icons.icon("music"))
+        self.btn_music.setIconSize(icons.icon_size(16))
         self.btn_music.setCheckable(True)
         self.btn_music.setToolTip("Önizlerken müziği de çal")
         self.btn_music.setMinimumWidth(44)      # 150% ölçekte metin kesilmesin
@@ -141,6 +144,8 @@ class MainWindow(FramelessWindow):
         header.addWidget(self.btn_music)
         self.btn_preview = button("Önizle", accent=True,
                                   tooltip="Önizleme videosunu hazırla ve oynat (Ctrl+P)")
+        self.btn_preview.setIcon(icons.icon("play"))
+        self.btn_preview.setIconSize(icons.icon_size(15))
         header.addWidget(self.btn_preview)
         self.ratio_slider = QSlider(Qt.Horizontal)
         self.ratio_slider.setRange(0, 100)
@@ -172,8 +177,10 @@ class MainWindow(FramelessWindow):
 
         line = QHBoxLayout()
         line.setContentsMargins(0, 0, 0, 0)
-        self.btn_render = QPushButton("Render")
+        self.btn_render = QPushButton("  Render")
         self.btn_render.setObjectName("RenderButton")
+        self.btn_render.setIcon(icons.icon("render"))
+        self.btn_render.setIconSize(icons.icon_size(16))
         self.btn_render.setCursor(Qt.PointingHandCursor)
         self.btn_render.setToolTip("1080×1920 videoyu üret (Ctrl+R)")
         line.addWidget(self.btn_render, 2)
@@ -181,9 +188,13 @@ class MainWindow(FramelessWindow):
         self.btn_cancel.setEnabled(False)
         line.addWidget(self.btn_cancel, 0)
         self.btn_show = button("Klasörde göster")
+        self.btn_show.setIcon(icons.icon("folder"))
+        self.btn_show.setIconSize(icons.icon_size(14))
         self.btn_show.setEnabled(False)
         line.addWidget(self.btn_show, 0)
         self.btn_output = button("Çıktı klasörü…")
+        self.btn_output.setIcon(icons.icon("open"))
+        self.btn_output.setIconSize(icons.icon_size(14))
         line.addWidget(self.btn_output, 0)
         action_layout.addLayout(line)
 
@@ -516,9 +527,9 @@ class MainWindow(FramelessWindow):
 
     # ---------------------------------------------------------- şablonlar
     def _refresh_templates(self) -> None:
-        entries = [("builtin", "★ Varsayılan · Sıcak kemer (Hicaz)")]
+        entries = [("builtin", "Varsayılan · Sıcak kemer (Hicaz)")]
         for path in templates_mod.list_local_templates():
-            entries.append((str(path), f"◫ {path.stem}"))
+            entries.append((str(path), path.stem))
         self.templates_panel.set_templates(entries)
 
     def _export_template(self) -> None:
@@ -596,12 +607,17 @@ class MainWindow(FramelessWindow):
 
         def job(ctx):
             from ..core.preview_video import build_proxy
-            from ..core.renderer import build_render_mix, resolve_music
+            from ..core.renderer import build_render_mix, resolve_music, resolve_narration
             from ..core.runner import CancelledError
 
             if self._closing:
                 raise CancelledError("Kapanış")
             still = preview_frame(spec, ratio, size=size, fast=fast)
+            # Seslendirme: önizleme de render ile **aynı** hattı kullanır
+            try:
+                resolve_narration(spec, settings_snapshot, ctx)
+            except Exception:                     # noqa: BLE001 - sessiz önizleme de olur
+                pass
             # Müzik hazırlığı: yerleşik üretim de önizlemede duyulmalı
             try:
                 music_path, _source = resolve_music(spec, ctx)
@@ -849,8 +865,7 @@ class MainWindow(FramelessWindow):
         self._tracks = {track.id: track for track in tracks}
         labels = []
         for track in tracks:
-            icon = {"builtin": "♪", "ai": "✦", "file": "▤"}.get(track.source, "♪")
-            labels.append((track.id, f"{icon}  {track.label()}"))
+            labels.append((track.id, track.label()))
         self.music_panel.set_library(labels)
 
     def _current_track(self):
@@ -1125,11 +1140,14 @@ class MainWindow(FramelessWindow):
     def _show_in_folder(self) -> None:
         if self._last_video is None:
             return
-        import subprocess
         import sys
 
+        from ..core import subproc
+
         if sys.platform.startswith("win"):
-            subprocess.Popen(["explorer", "/select,", str(self._last_video)])
+            # explorer: konsol penceresi açılmadan (tek geçiş noktası)
+            if not subproc.detach(["explorer", "/select,", str(self._last_video)]):
+                self._open_path(self._last_video.parent)
         else:
             self._open_path(self._last_video.parent)
 
@@ -1195,10 +1213,14 @@ class MainWindow(FramelessWindow):
         return narration_text(spec.text.title, spec.text.subtitle, spec.text.body)
 
     def _narration_generate(self, force: bool = False) -> None:
-        """Anlatımı Gemini TTS ile üretir (önizleme veya render öncesi)."""
-        from ..services import gemini_tts
-        from ..services.gemini import GeminiError, GeminiQuotaError
-        from ..services.keys import ApiKey, load_keys
+        """Seslendirmeyi üretir (tek yol: ``services.narration_service``).
+
+        Arayüz servis katmanının **yalnızca** :mod:`narration_service` içindeki
+        fonksiyonlarını çağırır; iç hata metinleri kullanıcıya gösterilmez
+        ("Ayrıntıyı göster" altında tutulur).
+        """
+        from ..services import narration_service
+        from ..services.keys import load_keys
 
         narration = self._narration_panel_state()
         if not narration.enabled:
@@ -1209,67 +1231,80 @@ class MainWindow(FramelessWindow):
         if not text.strip():
             self.narration_panel.set_status("Okunacak metin boş.", error=True)
             return
-        keys = load_keys(self.settings)
-        key = keys[0].key if keys else ""
-        if not key:
+        if not load_keys(self.settings):
             self.narration_panel.set_status(
                 "Gemini API anahtarı yok. Ayarlar → API Anahtarları.", error=True)
             _error_box(self, "Gemini anahtarı yok",
                        "Seslendirme için ücretsiz Gemini API anahtarı gerekli.",
-                       "Ayarlar → API Anahtarları → Gemini anahtarları")
+                       "Ayarlar → API Anahtarları → Gemini anahtarları → Ekle")
             return
+        if force:
+            # "Yeniden üret": disk önbelleğini atla
+            narration.path = ""
 
         self.narration_panel.set_status("Ses üretiliyor…")
         self._set_status("Seslendirme üretiliyor…")
-        take = f"narr-{self.spec.id[:6]}-{abs(hash((text, narration.style))) % 10**6}"
+        settings_snapshot = dict(self.settings)
+        voice = narration.voice or "Fola"
+        style = narration.style
 
         def job(ctx):
-            ctx.progress(2.0, "Metin çözümleniyor…", force=True)
-            result = gemini_tts.synthesize(
-                text,
-                api_key=key,
-                voice=narration.voice or "Fola",
-                style=narration.style,
-                settings=self.settings,
-                take_id=take,
-            )
-            return result
+            ctx.progress(3.0, "Gemini'ye bağlanılıyor…", force=True)
+            return narration_service.synthesize(text, settings_snapshot, voice=voice,
+                                               style=style, use_cache=not force)
 
-        def ok(result) -> None:
-            self.spec.narration.path = str(result.wav_path)
-            self.spec.narration.duration = float(result.duration)
-            self.spec.narration.spoken_text = text
-            self.narration_panel.text_preview.setPlainText(text)
-            # Süre = anlatım + giriş + kuyruk (kilitli değilse)
-            if not self.spec.narration.duration_locked:
-                new_duration = min(60.0, max(3.0, result.duration
-                                             + self.spec.narration.lead_in
-                                             + self.spec.narration.tail))
-                if abs(new_duration - self.spec.duration) > 0.1:
-                    self.spec.duration = new_duration
-                    slider = self.content_panel.duration_slider
-                    slider.blockSignals(True)
-                    slider.setValue(int(round(new_duration)))
-                    slider.blockSignals(False)
-                    self.content_panel.duration_label.setText(f"{new_duration:.0f} sn")
-            self.dirty = True
-            self._refresh_header()
-            self.narration_panel.set_status(
-                f"Hazır · {result.duration:.1f} sn · {result.label()} · "
-                f"{result.characters} karakter")
-            self._set_status("Seslendirme hazır.")
-            self._autosave_timer.start()
-            self._preview_timer.start()
+        def ok(outcome) -> None:
+            if getattr(outcome, "ok", False) and outcome.path:
+                self.spec.narration.path = str(outcome.path)
+                self.spec.narration.duration = float(outcome.duration)
+                self.spec.narration.spoken_text = text
+                self.spec.narration.error = ""
+                self.narration_panel.text_preview.setPlainText(text)
+                if not self.spec.narration.duration_locked:
+                    new_duration = min(60.0, max(3.0, outcome.duration
+                                                 + self.spec.narration.lead_in
+                                                 + self.spec.narration.tail))
+                    if abs(new_duration - self.spec.duration) > 0.1:
+                        self.spec.duration = new_duration
+                        slider = self.content_panel.duration_slider
+                        slider.blockSignals(True)
+                        slider.setValue(int(round(new_duration)))
+                        slider.blockSignals(False)
+                        self.content_panel.duration_label.setText(f"{new_duration:.0f} sn")
+                self.dirty = True
+                self._refresh_header()
+                extra = f" · {outcome.key_used}" if outcome.key_used else ""
+                self.narration_panel.set_status(
+                    f"Hazır · {outcome.duration:.1f} sn · {outcome.voice}{extra}"
+                    + (" · önbellek" if outcome.cached else ""))
+                self._set_status("Seslendirme hazır.")
+                for warning in getattr(outcome, "warnings", []) or []:
+                    _error_box(self, "Seslendirme uyarısı", warning)
+                self._autosave_timer.start()
+                self._preview_timer.start()
+                return
+            # Başarısız: kullanıcı dostu mesaj + ayrıntı
+            self.spec.narration.error = getattr(outcome, "message", "") or "Seslendirme yapılmadı"
+            self.narration_panel.set_status(self.spec.narration.error, error=True)
+            self._set_status("Seslendirme yapılmadı (video müzikle üretilecek).")
+            _error_box(self, "Seslendirme yapılamadı",
+                       getattr(outcome, "message", "") or "Seslendirme yapılmadı.",
+                       getattr(outcome, "detail", "") or "")
 
         def failed(message: str) -> None:
-            first = message.splitlines()[0] if message else "bilinmeyen hata"
-            self.narration_panel.set_status("Üretilemedi: " + first, error=True)
-            self._set_status("Seslendirme: " + first)
+            # Servis istisna atmaz; buraya yalnızca beklenmedik hata düşer.
+            from ..services.narration_service import friendly_error
+
+            summary, detail, _kind, _q = friendly_error(RuntimeError(message.splitlines()[0]))
+            self.narration_panel.set_status(summary, error=True)
+            self._set_status("Seslendirme: " + summary)
+            _error_box(self, "Seslendirme yapılamadı", summary, detail + "\n\n" + message)
 
         worker = FunctionWorker(job, parent=self)
         worker.finished_ok.connect(ok)
         worker.failed.connect(failed)
-        worker.progress.connect(lambda v, m="": self.narration_panel.set_status(m or "Ses üretiliyor…"))
+        worker.progress.connect(
+            lambda v, m="": self.narration_panel.set_status(m or "Ses üretiliyor…"))
         self._workers.append(worker)
         worker.start()
 
@@ -1280,36 +1315,43 @@ class MainWindow(FramelessWindow):
         self._narration_generate(force=True)
 
     def _narration_fetch_voices(self) -> None:
-        """GET /v1beta/voices — “Fola” aranır; bulunamazsa uyarı."""
-        from ..services import narration_model
+        """``GET /v1beta/voices`` — “Fola” büyük/küçük harf duyarsız aranır."""
+        from ..services import narration_service
         from ..services.keys import load_keys
 
-        keys = load_keys(self.settings)
-        key = keys[0].key if keys else ""
-        if not key:
+        if not load_keys(self.settings):
             self.narration_panel.set_voice_warning("Ses listesi için Gemini anahtarı gerekli.")
             return
         self.narration_panel.set_voice_warning("")
         self.narration_panel.btn_voices.setEnabled(False)
+        self.narration_panel.set_status("Ses listesi alınıyor…")
+        settings_snapshot = dict(self.settings)
 
         def job(_ctx):
-            return narration_model.list_voices(key, language_code="tr-TR")
+            return narration_service.list_voices(settings_snapshot)
 
-        def ok(voices) -> None:
-            names = [v.name for v in voices]
-            found = next((n for n in names if n.lower() == "fola"), "")
-            chosen = found or narration_model.resolve_voice(names, preferred="Fola")
-            self.spec.narration.voice = chosen or "Fola"
+        def ok(outcome) -> None:
+            if not getattr(outcome, "ok", False):
+                self.narration_panel.set_voice_warning(outcome.message)
+                self.narration_panel.set_status(outcome.message, error=True)
+                return
+            count = len(outcome.voices)
+            self.spec.narration.voice = outcome.voice or "Fola"
             label = self.spec.narration.voice
-            if not found:
-                self.narration_panel.set_voice_warning(
-                    "“Fola” listede yok; en yakın ses kullanılacak: " + (chosen or "—"))
-            self.narration_panel.voice_label.setText(label + f"  ({len(names)} ses bulundu)")
-            self.narration_panel.set_status("Ses listesi güncellendi.")
+            self.narration_panel.voice_label.setText(f"{label}  ({count} ses bulundu)")
+            if outcome.voice_found:
+                self.narration_panel.set_voice_warning("")
+                self.narration_panel.set_status(outcome.message)
+            else:
+                self.narration_panel.set_voice_warning(" · ".join(outcome.warnings))
+                self.narration_panel.set_status("Ses listesi alındı; “Fola” bulunamadı.",
+                                                error=True)
 
         def failed(message: str) -> None:
-            self.narration_panel.set_voice_warning(
-                "Ses listesi alınamadı: " + (message.splitlines()[0] if message else "?"))
+            from ..services.narration_service import friendly_error
+
+            summary, _detail, _kind, _q = friendly_error(RuntimeError(message.splitlines()[0]))
+            self.narration_panel.set_voice_warning(summary)
 
         worker = FunctionWorker(job, parent=self)
         worker.finished_ok.connect(ok)

@@ -360,6 +360,13 @@ def test_verify_bundle_passes_on_built_repo_layout(tmp_path) -> None:
     (internal / "PySide6" / "Qt6Multimedia.dll").write_bytes(b"x")
     (internal / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
     (internal / "PySide6" / "plugins" / "multimedia" / "windowsmediaplugin.dll").write_bytes(b"x")
+    # v1.2.1: SVG simge seti + Qt SVG motoru (imageformats/iconengines)
+    shutil.copytree(ROOT / "assets" / "icons", internal / "assets" / "icons")
+    (internal / "PySide6" / "Qt6Svg.dll").write_bytes(b"x")
+    (internal / "PySide6" / "plugins" / "imageformats").mkdir(parents=True)
+    (internal / "PySide6" / "plugins" / "imageformats" / "qsvg.dll").write_bytes(b"x")
+    (internal / "PySide6" / "plugins" / "iconengines").mkdir(parents=True)
+    (internal / "PySide6" / "plugins" / "iconengines" / "qsvgicon.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
@@ -389,6 +396,8 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
     assert "FFmpeg" in proc.stderr and "qwindows" in proc.stderr
     # v1.1.0: Qt Multimedia eksikse "Ön dinle sessiz kalır" uyarısı da çıkmalı
     assert "Multimedia" in proc.stderr
+    # v1.2.1: SVG simge seti / Qt SVG eklentileri eksikse hata
+    assert "SVG" in proc.stderr
 
     # Şimdi tüm parçaları yerleştir → geçmeli
     import shutil
@@ -399,6 +408,14 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
         shutil.copy(ROOT / "assets" / "fonts" / f, dist / "assets" / "fonts" / f)
     shutil.copy(ROOT / "assets" / "icon.png", dist / "assets" / "icon.png")
     shutil.copy(ROOT / "assets" / "check.png", dist / "assets" / "check.png")
+    # v1.2.1: gömülü SVG simge seti + Qt SVG motoru/eklentileri
+    shutil.copytree(ROOT / "assets" / "icons", dist / "assets" / "icons")
+    (dist / "PySide6").mkdir(parents=True, exist_ok=True)
+    (dist / "PySide6" / "Qt6Svg.dll").write_bytes(b"x")
+    (dist / "PySide6" / "plugins" / "imageformats").mkdir(parents=True)
+    (dist / "PySide6" / "plugins" / "imageformats" / "qsvg.dll").write_bytes(b"x")
+    (dist / "PySide6" / "plugins" / "iconengines").mkdir(parents=True)
+    (dist / "PySide6" / "plugins" / "iconengines" / "qsvgicon.dll").write_bytes(b"x")
     (dist / "imageio_ffmpeg" / "binaries").mkdir(parents=True)
     (dist / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64.exe").write_bytes(b"x")
     (dist / "PySide6" / "plugins" / "platforms").mkdir(parents=True)

@@ -2,7 +2,7 @@
 ;  Muslim Studio — Inno Setup kurulum betiği
 ;
 ;  Derleme (CI veya yerel):
-;    ISCC.exe /DAppVersion=1.2.0 installer\MuslimStudio.iss
+;    ISCC.exe /DAppVersion=1.2.1 installer\MuslimStudio.iss
 ;
 ;  Girdi: dist\MuslimStudio\  (PyInstaller tek klasör çıktısı, _internal dahil)
 ;  Çıktı: installer\out\MuslimStudio-Setup-<sürüm>.exe
@@ -17,7 +17,7 @@
 ; ===========================================================================
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.2.1"
 #endif
 
 #define AppName        "Muslim Studio"

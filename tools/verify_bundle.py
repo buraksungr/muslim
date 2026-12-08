@@ -13,6 +13,9 @@ Kontroller:
     v1.0.3'te eksikti ve "Ön dinle" sessizce başarısız oluyordu
   * gömülü Inter arayüz fontu (``assets/fonts/InterVariable.ttf``, OFL)
   * ``assets/check.png`` (QSS onay kutusu) pakette mi
+  * **SVG simge seti** (``assets/icons/*.svg``) pakette mi ve Qt SVG motoru
+    (``imageformats/qsvg.dll`` + ``iconengines/qsvgicon.dll``) var mı —
+    v1.2.0'da glif simgeler Windows'ta boş görünüyordu (v1.2.1 düzeltmesi)
 
 PyInstaller 6 tek klasör düzeninde veri dosyaları ``_internal/`` altına konur
 (``sys._MEIPASS`` de orayı gösterir), PyInstaller 5 ise köke koyar. Bu yüzden
@@ -43,7 +46,14 @@ REQUIRED_DATA = [
     "assets/fonts/InterVariable.ttf",       # arayüz fontu (OFL 1.1)
     "assets/icon.png",
     "assets/check.png",
+    "assets/icons/play.svg",
+    "assets/icons/pause.svg",
+    "assets/icons/music.svg",
+    "assets/icons/render.svg",
 ]
+
+#: Pakette bulunması gereken simge sayısı (tek simge eksikse düğme boş kalır)
+MIN_ICON_FILES = 20
 
 #: PyInstaller 6: ``dist/App/_internal/...``, PyInstaller 5: ``dist/App/...``
 SEARCH_ROOTS = ("", "_internal")
@@ -94,6 +104,24 @@ def check(dist: Path) -> list[str]:
                         "Ön dinle sessiz kalır")
     elif not list(dist.rglob("multimedia/*")):
         problems.append("Qt Multimedia eklentisi pakette yok (multimedia/windows)")
+
+    # --- SVG simgeler (v1.2.1) ------------------------------------------- #
+    icons = _find_glob(dist, "assets/icons/*.svg")
+    if len(icons) < MIN_ICON_FILES:
+        problems.append(f"SVG simge seti eksik: {len(icons)} dosya "
+                        f"(en az {MIN_ICON_FILES}) — assets/icons")
+
+    # Qt SVG motoru: QSvgRenderer (Qt6Svg.dll) + imageformats/iconengines eklentileri
+    svg_core = (list(dist.rglob("Qt6Svg.dll")) or list(dist.rglob("libQt6Svg.so*"))
+                or list(dist.rglob("QtSvg.pyd")))
+    if not svg_core:
+        problems.append("Qt SVG modülü pakette yok (Qt6Svg.dll) — simgeler boş kalır")
+    image_plugins = [p.name for p in dist.rglob("imageformats/*")]
+    if not any("svg" in name.lower() for name in image_plugins):
+        problems.append("imageformats/qsvg eklentisi pakette yok — SVG okunamaz")
+    icon_engines = [p.name for p in dist.rglob("iconengines/*")]
+    if not any("svg" in name.lower() for name in icon_engines):
+        problems.append("iconengines/qsvgicon eklentisi pakette yok — QIcon SVG çizemez")
 
     return problems
 

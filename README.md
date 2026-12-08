@@ -1,8 +1,8 @@
 # Muslim Studio — Ücretsiz YouTube Shorts Video Üretici (Windows)
 
-Sıcak, loş, kehribar tonlu sinematik arka planlar üzerine **daktilo efektiyle**
-başlık + ayet listesi yazan, **1080×1920 / 9:16 / 30 FPS / MP4 (H.264)** videolar
-üreten masaüstü uygulaması.
+Sıcak, loş, kehribar tonlu sinematik arka planlar üzerine **akıcı maskeyle**
+(yumuşak kenarlı soldan sağa açılma) başlık + ayet listesi yazan,
+**1080×1920 / 9:16 / 30 FPS / MP4 (H.264)** videolar üreten masaüstü uygulaması.
 
 <p align="center">
   <img src="docs/ornek-1-orta.png" width="300" alt="Örnek çıktı — İnşirah Suresi">
@@ -21,7 +21,7 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[MuslimStudio-Setup-1.2.0.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.2.0.exe)**
+1. **[MuslimStudio-Setup-1.2.1.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.2.1.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
    (`%LOCALAPPDATA%\Programs\MuslimStudio`).
@@ -244,7 +244,7 @@ meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ●  ●  ●   Muslim Studio                                            v1.2.0    │
+│ ●  ●  ●   Muslim Studio                                            v1.2.1    │
 ├────────────┬──────────────────────────────────────────┬──────────────────────┤
 │  İçerik    │  İnşirah Suresi · 17 sn      ♪ [Önizle]  │  İçerik              │
 │  Görünüm   │  [ Kare ] [ Video ]                      │  ─────────────       │
@@ -372,7 +372,7 @@ yedek seslendirici **yoktur** (tek istisna: model kapalıysa video **müzikle**
 
 | Ayar | Varsayılan | Not |
 |---|---|---|
-| Ses | **Fola** | Sabit; “Sesleri getir” `GET /v1beta/voices` listesinden doğrular, yoksa en yakın ses + uyarı |
+| Ses | **Fola** | Sabit; “Sesleri getir” `GET /v1beta/voices` listesinden **büyük/küçük harf duyarsız** doğrular. Listede yoksa **başka sese geçilmez**, uyarı gösterilir |
 | Stil | sakin, huşu dolu, yavaş, derin, sıcak belgesel anlatıcı | Metin **birebir** okunur; stil `speech_metadata.style` alanında verilir (uzun istem sesi bozar) |
 | Yankı | **%35** | Sentetik oda yankısı (RT60 ≈ 2,1 sn) + 220 ms gecikme; yalnızca anlatıma |
 | Giriş / kuyruk | **1,5 / 2,5 sn** | Video süresi = anlatım + bu paylar (kilitlenebilir) |
@@ -392,7 +392,7 @@ yedek seslendirici **yoktur** (tek istisna: model kapalıysa video **müzikle**
 ## 6. Video tasarımı ve efektler
 
 <p align="center"><em>Yukarıdaki iki kare, uygulamanın ürettiği gerçek çıktılardır
-(prosedürel arka plan + daktilo efekti).</em></p>
+(prosedürel arka plan + akıcı maske).</em></p>
 
 ### Hareket (çok yavaş, neredeyse fark edilmez)
 
@@ -407,14 +407,25 @@ yedek seslendirici **yoktur** (tek istisna: model kapalıysa video **müzikle**
 * **Toz**: 26 (ayarlanabilir) bulanık zerre, yukarı doğru çok yavaş süzülür + salınım.
 * **Vinyet** + yumuşak **film grain** (hazır gürültü kareleri döndürülür).
 
-### Yazı ve daktilo
+### Yazı akışı
+
+> **v1.2.1'de değişti:** imleç (`|`) ve harf harf daktilo efekti **tamamen
+> kaldırıldı**. Yerine iki biçim geldi (Görünüm → *Yazı akışı*):
+
+| Biçim | Davranış |
+|---|---|
+| **Akıcı** (varsayılan) | Her satır soldan sağa **yumuşak kenarlı bir maske** ile açılır (gradyan kenar); hafif yukarı kayma + kararma eşlik eder. **Yarım harf görünmez** — maske glifleri yumuşakça keser, opaklık kademesi yoktur. |
+| **Kelime kelime** | Her kelime **250 ms**'de belirir (smoothstep), aynı yukarı kayma ile. |
 
 * Başlık/alt başlık 0,25 sn'den itibaren 0,8 sn'de belirir (smoothstep).
-* Gövde satırları harf harf yazılır: her karakter ~0,15 sn'de fade-in,
-  satırlar arasında 0,35 sn duraklama, isteğe bağlı yanıp sönen imleç.
-* **Hız otomatik**: toplam yazma süresi = `done_ratio` (varsayılan 17 sn × %75 =
-  12,75 sn) − başlangıç; karakter sayısına bölünür. Sonra bekler ve **son 1 sn**'de
-  yumuşakça kararır.
+* **Zamanlama anlatıma hizalıdır:** anlatım varsa FFmpeg `silencedetect` (yoksa
+  numpy enerji analizi) ile **konuşma segmentleri** bulunur; cümleler segmentlere
+  eşlenir, kelimeler segment içine **hece sayısına göre** dağıtılır (Türkçede hece =
+  sesli harf sayısı), noktalama sonrası kısa duraklama eklenir. Her kelime sesinin
+  **~120 ms önünde** belirir ve konuşma anında tamamen görünür.
+* Anlatım yoksa metin videonun **~%70'inde** akar (`body_start_ratio` → `done_ratio`);
+  önizleme ve render **aynı** zamanlamayı (`core/text_timing.py`) kullanır.
+* Sonda bekler ve **son 1 sn**'de yumuşakça kararır.
 * Panel: kenarları yumuşatılmış (feather) koyu gradyan + ince kehribar çizgi.
 * Süs: incelen çizgi + merkezde elmas (Pillow ile çizilir; `accent_color`).
 * Uzun metin otomatik sığdırılır: gövde fontu küçülür, gerekirse satırlar kırpılıp `…`.
@@ -469,7 +480,7 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.2.0`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.2.1`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
@@ -484,9 +495,9 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM muslim_studio/__init__.py içinde APP_VERSION = "1.2.0"
-git tag v1.2.0
-git push origin v1.2.0
+REM muslim_studio/__init__.py içinde APP_VERSION = "1.2.1"
+git tag v1.2.1
+git push origin v1.2.1
 ```
 
 CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
@@ -507,10 +518,10 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.2.0 installer\MuslimStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.2.1 installer\MuslimStudio.iss
 ```
 
-Çıktı: `installer\out\MuslimStudio-Setup-1.2.0.exe`
+Çıktı: `installer\out\MuslimStudio-Setup-1.2.1.exe`
 
 Kurulum betiği (`installer/MuslimStudio.iss`) özellikleri: yönetici izni gerekmez
 (`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\MuslimStudio`,
@@ -537,10 +548,12 @@ muslim_studio/
 │   ├── models.py          # VideoSpec/TextSpec/... + JSON (proje) şeması, slug
 │   ├── runner.py          # JobContext: ilerleme + iptal
 │   ├── fonts.py           # gömülü fontlar, Türkçe satır sarma, sığdırma
-│   ├── text.py            # düzen (layout), panel/süs, daktilo birleştirme
+│   ├── text.py            # düzen (layout), panel/süs, maske ile metin açma
+│   ├── text_timing.py     # konuşma segmentleri + kelime zamanlaması (v1.2.1)
 │   ├── effects.py         # Ken Burns, glow, toz, vinyet, grain, blur-fill
 │   ├── renderer.py        # render hattı + önizleme karesi
 │   ├── writer.py          # FFmpeg süreç yönetimi (stdin'e RGB pipe) + ses harmanı
+│   ├── subproc.py         # TÜM alt süreçlerin tek geçiş noktası (konsolsuz, v1.2.1)
 │   ├── audio.py           # ses filtresi + doğrulama
 │   ├── music_model.py     # makam/perde (cent), duygu, MusicSpec
 │   ├── music_builtin.py   # yerleşik müzik sentezi (NumPy, offline)
@@ -565,11 +578,14 @@ muslim_studio/
 │   ├── gemini.py          # model keşfi + meta veri / prompt varyasyonu
 │   ├── gemini_tts.py      # Gemini 3.8 Flash TTS (tek WAV yanıtı, parçalı birleştirme)
 │   ├── narration_model.py # NarrationSpec + Türkçe metin temizleme
+│   ├── narration_service.py # Seslendirme TEK sözleşme noktası (v1.2.1)
 │   ├── keys.py            # çoklu Gemini anahtarı: sıra, maskeleme, kota soğuması
 │   ├── music_search.py    # Openverse + Freesound (lisans filtresi, indirme, atıf)
 │   └── lyria.py           # Lyria RealTime (deneysel, opsiyonel SDK)
 └── ui/
     ├── theme.py           # Apple tarzı koyu tema (Inter, tek altın vurgu)
+    ├── icons.py           # gömülü SVG simgeler → QIcon (v1.2.1)
+    ├── dialog_layout.py   # kaydırılan içerik + sabit alt çubuk (v1.2.1)
     ├── frameless.py       # çerçevesiz pencere + trafik ışıkları (kapat/küçült/büyüt)
     ├── sidebar.py         # 7 bölümlü kenar çubuğu
     ├── panels.py          # İçerik / Görünüm / Müzik / Seslendirme / Taslaklar / Şablonlar / Ayarlar
@@ -578,9 +594,10 @@ muslim_studio/
     ├── audio_player.py    # Qt Multimedia + winsound yedeği (neden çalınamadı?)
     ├── player_widget.py   # oynat/durdur + süre + ilerleme (ortak bileşen)
     ├── workers.py         # QThread: RenderWorker, FunctionWorker
-    ├── dialogs.py         # Ayarlar, Sure getir, Hakkında
+    ├── dialogs.py         # Ayarlar, Sure getir, Hakkında (hepsi kaydırılabilir)
     └── main_window.py     # ana pencere (kenar çubuğu + önizleme + ayarlar)
 assets/fonts/              # EB/Cormorant Garamond, Inter + OFL lisansları
+assets/icons/              # 33 tek renkli SVG simge (glif/emoji yok)
 tests/                     # pytest (hızlı + gerçek kodlama testleri)
 tools/make_demo.py         # GUI'siz örnek üretim
 ```
@@ -609,7 +626,7 @@ python -m pytest                  # tümü: gerçek MP4 kodlama, iptal, ses, mü
 ```
 
 Kapsananlar: Türkçe slug/glifler (`İnşirah`, `İıŞşĞğÇçÖöÜüÂâÎû`), satır sarma,
-daktilo zamanlamasının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktısı
+metin akışının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktısı
 (H.264/yuv420p/1080×1920/30 fps), iptalde yarım dosya bırakmama, ses fade'leri
 (RMS ölçümü), AI anahtarı yokken prosedürel yedeğe düşme.
 
@@ -656,7 +673,7 @@ v1.2.0'da eklenen testler (`tests/test_v120.py`, **ağ kullanmaz** — sahte otu
   40 MB üstü indirmenin **iptal + kısmi dosya silme**, CC BY atıf `.txt`.
 * **Seslendirme modeli**: `narration_text` metindeki ayet/sure numaralarını
   temizler, `clean_for_speech("94:5 - Sabret") == "Sabret"`, süre = anlatım +
-  1,5 + 2,5 sn, daktilo oranları.
+  1,5 + 2,5 sn, akış oranları.
 * **Karışım** (`mix`): anlatım + müzik dosyasında **ducking** (konuşma bölgesi
   müzik-only bölgeden belirgin yüksek), anlatımsız müzik korunur, `build_render_mix`
   gerçek WAV üretir ve seslendirme yoksa **eski (sessiz) davranış** korunur.
@@ -666,6 +683,46 @@ v1.2.0'da eklenen testler (`tests/test_v120.py`, **ağ kullanmaz** — sahte otu
 * **Anahtarlar** (`keys`): çoklu anahtar gidiş-dönüşü, **maskeleme**, sıralama
   (yukarı/aşağı), kota → **soğuma** ve sıradaki anahtara geçiş, tek anahtarlı eski
   ayarın **taşınması**.
+
+### v1.2.1 — yalnızca hata düzeltmeleri
+
+Bu sürümde **yeni özellik yok**; bildirilen beş hata kapatıldı:
+
+| # | Bildirim | Kök neden | Düzeltme |
+|---|---|---|---|
+| 1 | **Ayarlar kaydırılamıyor**, Kaydet/İptal ekranın dışında (`1366×768`) | `SettingsDialog` düz `QVBoxLayout` + `QTabWidget`; yükseklik sınırı yok, `QDialogButtonBox` en altta | `ui/dialog_layout.py`: içerik **`QScrollArea`** içinde + **sabit alt çubuk**; pencere `availableGeometry`nin **≤ %85'i**, ortalı, yeniden boyutlandırılabilir; Enter = Kaydet, Esc = İptal. Aynı iskelet Sure/Ayet, Yayın metni ve Hakkında diyaloglarına da uygulandı. Grup başlığındaki ham `**` işaretleri temizlendi; metin modeli listesinden `image`/`tts`/`live`/`embedding` modelleri çıkarıldı (TTS ayrı seçilir). |
+| 2 | **Seslendirme çalışmıyor**: `module … has no attribute 'list_voices' / 'synthesize'` | Arayüz, var olmayan fonksiyonları çağırıyordu (yarım refactor) | `services/narration_service.py`: UI → `list_voices` / `synthesize` / `prepare_for_render` → `KeyRotator` → `GeminiTtsClient` → önbellek → karışım → render. Ses **`speech_metadata`** ile istenir, seçim `speechConfig.voiceConfig`; `GET /v1beta/voices` “Fola”yı **büyük/küçük harf duyarsız** arar. **Başka sese/servise geçiş yok**; hata/kota → video müzikle üretilir ve nedeni yazılır. Tüm hata metinleri Türkçe; ham ayrıntı **“Ayrıntıyı göster”** altında. |
+| 3 | **Yazı animasyonu** istenen gibi değil (imleç/harf harf) | `TextLine.char_times` + `_state_for` + `_draw_cursor` (karakter kademesi) | **İmleç ve daktilo tamamen kaldırıldı.** Varsayılan **Akıcı**: soldan sağa yumuşak (gradyan) kenarlı maske + hafif yukarı kayma, yarım harf yok. Seçenek **Kelime kelime** (250 ms). `core/text_timing.py`: anlatım varsa `silencedetect` (yoksa numpy enerji) segmentleri, cümle→segment eşleme, kelimeleri **hece sayısına** göre dağıtma, noktalama sonrası duraklama; her kelime sesinin ~120 ms önünde görünür. Anlatım yoksa metin videonun ~%70'inde akar. Önizleme ve render aynı fonksiyonu kullanır. |
+| 4 | **İki düğmenin simgesi bazen boş** | Simgeler glif/emoji karakteriydi (`♪`, `▶`, `◫`, `🔊`); Windows fontlarında yok | `assets/icons/*.svg` (**33 tek renkli SVG**) + `ui/icons.py` (`QSvgRenderer`, normal/hover/basılı/pasif hâlleri). Tüm glif simgeler kaldırıldı. PyInstaller paketine `assets/icons` + `imageformats`/`iconengines` eklentileri eklendi; `tools/verify_bundle.py` bunları denetler. |
+| 5 | **Render sırasında ortada konsol penceresi** | Alt süreçler (`ffmpeg`, kabuk) Windows'ta konsol açıyordu | `core/subproc.py` tek geçiş noktası: `CREATE_NO_WINDOW` + `STARTUPINFO(STARTF_USESHOWWINDOW, SW_HIDE)`, `QProcess` için `CreateNoWindow`. **Tüm** `subprocess` çağrıları taşındı; AST tabanlı test (`tests/test_no_direct_subprocess.py`) doğrudan çağrıda kırmızı olur. Windows CI'da kurulu exe ile gerçek render sırasında görünür konsol penceresi sayılır (`tools/check_no_console_windows.ps1`, `EnumWindows`) ve **0** olmalıdır. |
+
+v1.2.1 testleri (ağ kullanmaz; seslendirme testleri **HTTP taşıma katmanında**
+gerçek soketli sahte sunucu ile çalışır — fonksiyon taklidi yok, böylece
+“module has no attribute” türü kablo hataları yakalanır):
+
+* `tests/test_narration_transport.py` — `/v1beta/voices` (Fola var/yok, büyük-küçük
+  harf), `generateContent` → **WAV/RIFF**, istek gövdesinde `speech_metadata` +
+  `responseModalities: ["AUDIO"]`, önbellek, **429 limit-0** → sıradaki anahtar,
+  tüm anahtarlar tükendi, hız sınırı, **geçersiz anahtar** (Türkçe mesaj + ayrıntı),
+  `prepare_for_render` (başarı → yol, hata → **sessiz devam + neden**).
+* `tests/test_render_narration_e2e.py` — sahte sunucuyla **gerçek MP4** üretilir;
+  ffprobe ile **ses akışı** doğrulanır; video süresi anlatıma uyar; geçersiz
+  anahtarda video yine üretilir ve uyarı ham Python metni içermez.
+* `tests/test_text_timing.py` — hece = sesli harf, **monoton** kelime zamanları,
+  süre taşmaması, **son kelime konuşma bitiminde/önünde**, kelime sesin 100–150 ms
+  önünde, anlatımsız akış ~%70, `silencedetect` ayrıştırma, gerçek WAV'dan segment
+  bulma, maske/kelime alfa eğrileri.
+* `tests/test_text.py` — imleç/`char_times` **yok**, akıcı maske yumuşak kenar
+  üretir (0 < alfa < 255), kelime modu çalışır.
+* `tests/test_dialog_layout.py` — **1366×768** ve **1920×1080** × `QT_SCALE_FACTOR`
+  **100/125/150 %**: Kaydet/İptal **pencere ve ekran içinde**, içerik kaydırılabilir
+  (`maximum() > 0`), pencere ≤ %85, ham `**` yok, model filtresi doğru, diğer
+  diyaloğlar da ekrana sığar.
+* `tests/test_icons.py` — 33 simgenin **hiçbiri** `isNull()` değil ve **piksel
+  üretiyor**; hover/pasif farklı; oynat→durdur sonrası simge korunur; kaynakta
+  **glif/emoji simge yok** (AST/grep).
+* `tests/test_no_direct_subprocess.py` — `subproc.py` dışında `subprocess`/`os.system`
+  çağrısı yok; bayraklar doğru; Windows CI betiği ve workflow bağlantısı mevcut.
 
 ---
 

@@ -101,10 +101,38 @@ class ModelInfo:
     def supports_generate(self) -> bool:
         return any(m.lower() == "generatecontent" for m in self.methods)
 
+    @property
+    def is_text_model(self) -> bool:
+        """Metin işleri için uygun mu? (görsel/TTS/canlı/gömme modelleri hariç)"""
+        return is_text_model_name(self.name)
+
 
 # --------------------------------------------------------------------------- #
 # Model listesi ve seçimi (saf fonksiyonlar — test edilebilir)
 # --------------------------------------------------------------------------- #
+#: Metin dışı model aileleri: başlık/açıklama ve prompt için kullanılmamalı.
+#: (Kullanıcı isteği: "image", "tts", "live", "embedding" modelleri listeden çıksın.)
+NON_TEXT_MARKERS = (
+    "image", "imagen", "-tts", "tts-", "tts", "live", "embedding", "embed",
+    "veo", "audio", "speech", "native-audio", "realtime", "robotics", "computer-use",
+)
+#: Seslendirme modeli ayrı seçilir (narration_model.TTS_MODEL).
+TTS_MODEL_MARKERS = ("tts", "speech", "native-audio")
+
+
+def is_tts_model_name(name: str) -> bool:
+    lowered = (name or "").lower()
+    return any(marker in lowered for marker in TTS_MODEL_MARKERS)
+
+
+def is_text_model_name(name: str) -> bool:
+    """``gemini-2.5-flash`` → True; ``imagen-3``, ``gemini-3.8-flash-tts`` → False."""
+    lowered = (name or "").lower()
+    if not lowered:
+        return False
+    return not any(marker in lowered for marker in NON_TEXT_MARKERS)
+
+
 def _version_key(model: ModelInfo) -> tuple:
     """Model adından sürüm numarası çıkarır: 'gemini-2.5-flash' → (2, 5)."""
     numbers = re.findall(r"\d+(?:\.\d+)?", model.name)
@@ -142,7 +170,7 @@ def rank_models(models: list[ModelInfo]) -> list[ModelInfo]:
     2. ``flash-lite`` (en yeni → en eski)
     3. diğer ``generateContent`` destekleyen modeller (en yeni → en eski)
     """
-    usable = [m for m in models if m.supports_generate and m.name]
+    usable = [m for m in models if m.supports_generate and m.name and m.is_text_model]
     stable = sorted((m for m in usable if is_stable_flash(m)), key=_version_key, reverse=True)
     lite = sorted((m for m in usable if is_flash_lite(m) and m not in stable),
                   key=_version_key, reverse=True)
@@ -269,7 +297,8 @@ class GeminiClient:
         """
         self._require_key()
         models = self.list_models(timeout=timeout)
-        names = [m.name for m in models if m.supports_generate]
+        # Metin işleri: görsel/TTS/canlı/gömme modelleri **listelenmez**
+        names = [m.name for m in models if m.supports_generate and m.is_text_model]
         if self.preferred_model:
             if self.preferred_model in names:
                 self.model = self.preferred_model
@@ -295,7 +324,7 @@ class GeminiClient:
         ranked = [m.name for m in rank_models(self.available_models)]
         seen = set(ranked)
         extras = [m.name for m in self.available_models
-                  if m.supports_generate and m.name not in seen]
+                  if m.supports_generate and m.is_text_model and m.name not in seen]
         return ranked + sorted(extras)
 
     # ------------------------------------------------------------------ #

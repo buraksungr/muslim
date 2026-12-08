@@ -1,14 +1,19 @@
-"""Metin katmanı: düzen (layout), süslemeler ve daktilo (typewriter) efekti.
+"""Metin katmanı: düzen (layout), süslemeler ve **akıcı maske** açığa çıkarma.
+
+v1.2.1 — kullanıcı isteği:
+  * İmleç (``|``) ve harf harf daktilo efekti **tamamen kaldırıldı**.
+  * Varsayılan **Akıcı**: her satır soldan sağa yumuşak (gradyan) kenarlı bir
+    maske ile açılır; hafif yukarı kayma + kararma eşlik eder; **yarım harf
+    görünmez** (maske kenarı glifleri yumuşakça keser, opaklık kademesi yok).
+  * Seçenek **Kelime kelime**: her kelime 250 ms'de belirir.
 
 Tasarım:
-  * Düzen bir kez hesaplanır. Her satır için glif maskesi (L modu) yalnızca
-    "açığa çıkan karakter sayısı" değiştiğinde yeniden üretilir ve önbelleğe
-    alınır (premultiplied RGB + alpha).
-  * Karede satır başına tek bir ``out = dst*(1-a) + premul`` birleştirmesi
-    yapılır; yani ton başına maliyet düşüktür.
+  * Düzen bir kez hesaplanır; satırların alfaları önbelleğe alınır.
+  * Karede satır başına tek ``out = dst*(1-a) + premul`` birleştirmesi yapılır.
 
-Zamanlama: toplam yazma süresi videonun ``done_ratio`` (varsayılan %75) anında
-bitecek şekilde otomatik hesaplanır; satır aralarında kısa duraklama vardır.
+Zamanlama :mod:`core.text_timing` üretir (anlatım varsa konuşma segmentlerine
+hizalı; yoksa videonun ~%70'inde akar). Önizleme ve render **aynı** zamanlamayı
+kullanır.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ from .effects import smoothstep
 from .safe_draw import blend_over, intersect_roi
 from .fonts import load_font
 from .models import TextSpec
+from .text_timing import MASK_EDGE_RATIO, drift_offset, word_alpha
 from .text_wrap import wrap_balanced
 
 # Layout sabitleri (1080x1920 referans; oransal çalışır)
@@ -58,9 +64,14 @@ class TextLine:
     x_anchor: int                   # çerçeve koordinatı
     anchor: str                     # "la" | "ma" | "ra"
     line_height: int
-    reveal_start: float = 0.0       # bu satırın ilk karakterinin zamanı
-    char_times: list[float] = field(default_factory=list)  # mutlak zamanlar
-    statik_alpha_time: float = 0.0  # statik (harf harf olmayan) satırlar için
+    #: Satırın açılmaya başladığı an (maske soldan girer)
+    reveal_start: float = 0.0
+    #: Maskenin sağ kenarı satırı tamamen geçtiği an (satır tamamen görünür)
+    reveal_end: float = 0.0
+    #: Kelime kelime modu için kelime zamanları (``[(başlangıç, bitiş), …]``)
+    word_times: list[tuple[float, float]] = field(default_factory=list)
+    #: Kelime sınırları: ``[(x0, x1), …]`` (maske/kelime çizimi için)
+    word_spans: list[tuple[int, int]] = field(default_factory=list)
 
     def char_count(self) -> int:
         return len(self.text)
@@ -78,12 +89,62 @@ class Layout:
     accent: tuple[int, int, int]
     duration: float
     fade_out: float
-    cursor: bool
-    cursor_height: int
-    cursor_x0: int
-    body_font_size: int
+    reveal_mode: str = "flow"      # flow | word
+    body_font_size: int = 56
     #: Gövde metni panele sığmadı ve "…" ile kısaltıldı (kullanıcı uyarılır)
     body_overflow: bool = False
+
+
+# --------------------------------------------------------------------------- #
+# Zamanlama (core.text_timing ile aynı kurallar; saf, Qt'siz test edilebilir)
+# --------------------------------------------------------------------------- #
+def _build_line_timing(spec: TextSpec, flat: list[str], duration: float,
+                       layout_lines: list[str] | None = None,
+                       narration_path: str = "") -> list[tuple]:
+    """Satır başına ``(reveal_start, reveal_end, word_times, word_spans)``.
+
+    Anlatım varsa konuşma segmentlerine hizalanır; yoksa metin videonun
+    ``body_start_ratio`` … ``done_ratio`` aralığında (≈ %70) akar.
+    """
+    from .text_timing import build_timing
+
+    timing = build_timing(spec, duration, narration_path=narration_path,
+                          lines=list(flat))
+    font = load_font(spec.font_family, spec.font_weight,
+                     max(20, getattr(spec, "body_size", 56)))
+    result: list[tuple] = []
+    # Satırlar **sırayla** eşlenir (aynı metin birden çok satırda olabilir)
+    by_text: dict[str, list] = {}
+    for row in timing.lines:
+        by_text.setdefault(row.text, []).append(row)
+    seen = {key: 0 for key in by_text}
+    for line in flat:
+        bucket = by_text.get(line) or []
+        index = seen.get(line, 0)
+        match = bucket[index] if index < len(bucket) else None
+        if match is not None:
+            seen[line] = index + 1
+        if match is None:
+            fallback_start = duration * float(getattr(spec, "body_start_ratio", 0.06))
+            result.append((fallback_start, fallback_start + 0.5, [], []))
+            continue
+        words = match.words
+        word_times = [(w.start, w.end) for w in words]
+        # Kelime sınırları: metin içi konumlardan hesaplanır (piksel değil karakter)
+        spans: list[tuple[int, int]] = []
+        cursor = 0
+        for token in line.split(" "):
+            if not token:
+                continue
+            start_index = line.find(token, cursor)
+            if start_index < 0:
+                start_index = cursor
+            spans.append((start_index, start_index + len(token)))
+            cursor = start_index + len(token)
+        result.append((match.start, max(match.end, match.start + 0.05),
+                       word_times, spans))
+    _ = font
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -199,29 +260,17 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
     y += int(height * 0.012)
     body_start_y = y
 
-    # --- Daktilo zamanlaması ---
-    total_chars = sum(len(t) for t in flat)
-    pauses = max(0, len(flat) - 1) * spec.line_pause
-    start_t = max(0.35, duration * spec.body_start_ratio)
-    end_t = max(start_t + 0.5, duration * spec.done_ratio)
-    span = max(0.4, end_t - start_t - pauses)
-    per_char = span / max(1, total_chars)
-    # Çok kısa sürelerde bile okunabilir bir alt sınır koy (yazı yine de %75'te biter)
-    per_char = max(per_char, 0.012)
-
-    t_cursor = start_t
+    # --- Zamanlama (v1.2.1: maske / kelime; imleç ve daktilo yok) ---
+    timing = _build_line_timing(spec, flat, duration)
     body_lines: list[TextLine] = []
     for row, text in enumerate(flat):
-        if row > 0:
-            t_cursor += spec.line_pause
-        times = [t_cursor + i * per_char for i in range(len(text))]
-        t_cursor += len(text) * per_char
+        line_timing = timing[row] if row < len(timing) else (0.0, 0.5, [], [])
+        reveal_start, reveal_end, word_times, word_spans = line_timing
         body_lines.append(
             TextLine(text, "body", body_size, spec.font_weight,
                      body_start_y + row * line_h, content_x, anchor, line_h,
-                     reveal_start=times[0] if times else t_cursor,
-                     char_times=times)
-        )
+                     reveal_start=reveal_start, reveal_end=reveal_end,
+                     word_times=word_times, word_spans=word_spans))
     lines.extend(body_lines)
 
     return Layout(
@@ -229,8 +278,8 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         panel_rect=(panel_x, panel_y, panel_w, panel_h) if spec.panel else None,
         ornament_tops=ornament_spans, ornament_y=ornament_centers,
         color=color, accent=accent, duration=duration, fade_out=spec.fade_out,
-        cursor=spec.cursor, cursor_height=int(body_size * 0.92),
-        cursor_x0=content_x, body_font_size=body_size, body_overflow=body_overflow,
+        reveal_mode=getattr(spec, "reveal_mode", "flow"),
+        body_font_size=body_size, body_overflow=body_overflow,
     )
 
 
@@ -437,51 +486,101 @@ class TextOverlay:
         bottom = min(self.layout.height, max(top + 4, bottom))
         return x0, top, x1, bottom
 
-    def _draw_masks(self, line: TextLine, n_chars: int, alpha_first: float,
-                    fade: float) -> tuple[np.ndarray, np.ndarray]:
-        """Satırın o anki metin ve gölge maskelerini üretir (L, uint8)."""
+    def _glyph_masks(self, line: TextLine) -> tuple[np.ndarray, np.ndarray]:
+        """Satırın tamamı için glif maskesi + gölge (bir kez üretilip önbelleğe alınır)."""
         font = load_font(self.spec.font_family, line.weight, line.font_size)
         x0, y0, x1, y1 = self._line_bbox(line, font)
         w, h = max(1, x1 - x0), max(1, y1 - y0)
         mask = Image.new("L", (w, h), 0)
-        d = ImageDraw.Draw(mask)
-        # Çizim koordinatları: satır x/y → bbox içi
-        if line.anchor[0] == "l":
-            tx = line.x_anchor - x0
-        elif line.anchor[0] == "r":
-            tx = line.x_anchor - x0
-        else:
-            tx = line.x_anchor - x0
+        draw = ImageDraw.Draw(mask)
+        tx = line.x_anchor - x0
         ty = line.y_top - y0
-        anchor = line.anchor
-        text = line.text
-        if n_chars > 0:
-            d.text((tx, ty), text[:n_chars], font=font, fill=255, anchor=anchor)
-        if alpha_first > 0.0 and n_chars < len(text):
-            d.text((tx, ty), text[n_chars], font=font, fill=int(round(255 * alpha_first)), anchor=anchor)
-        arr = np.asarray(mask)
-        if fade >= 0.999:
-            alpha = arr
-        else:
-            alpha = (arr.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
-        # Gölge: hafif kaydırılmış, %45 yoğunlukta kopya
+        draw.text((tx, ty), line.text, font=font, fill=255, anchor=line.anchor)
+        alpha = np.asarray(mask).copy()
         shadow = np.zeros_like(alpha)
         if self.spec.shadow:
             dy, dx = max(2, line.font_size // 22), max(1, line.font_size // 40)
             if dy < h and dx < w:
-                shadow[dy:, dx:] = (alpha[:-dy, :-dx].astype(np.uint16) * 46 // 100).astype(np.uint8)
+                shadow[dy:, dx:] = (alpha[:-dy, :-dx].astype(np.uint16) * 46 // 100
+                                    ).astype(np.uint8)
         return alpha, shadow
 
-    def _compose_layer(self, line: TextLine, key: tuple, n_chars: int,
-                       alpha_first: float, fade: float) -> _LineLayer:
-        alpha, shadow = self._draw_masks(line, n_chars, alpha_first, fade)
+    def _reveal_map(self, line: TextLine, t: float) -> np.ndarray | None:
+        """Satırın o anki görünürlük haritası (0..255, maske/kelime).
+
+        * Akıcı (``flow``): soldan sağa yumuşak gradyanlı maske; yarım harf yok.
+        * Kelime kelime (``word``): her kelime kendi 250 ms'lik geçişiyle belirir.
+
+        Hiç görünür değilse ``None``.
+        """
+        font = load_font(self.spec.font_family, line.weight, line.font_size)
+        x0, _y0, x1, _y1 = self._line_bbox(line, font)
+        w = max(1, x1 - x0)
+        mode = getattr(self.layout, "reveal_mode", "flow")
+        length = max(1, int(font.getlength(line.text) or 1))
+
+        if mode == "word" and line.word_times:
+            alphas = [word_alpha(t, start, end) for start, end in line.word_times]
+            if max(alphas, default=0.0) <= 0.0:
+                return None
+            ramp = np.zeros(w, np.float32)
+            ramp[:] = 0.0
+            for (cx0, cx1), value in zip(line.word_spans, alphas):
+                if value <= 0.0:
+                    continue
+                left = int(font.getlength(line.text[:cx0]))
+                right = int(font.getlength(line.text[:cx1]))
+                if right <= left:
+                    right = left + 1
+                # Yumuşak kelime kenarı (kalem dokunuşu gibi)
+                edge = max(2, int(line.font_size * 0.12))
+                ramp[left:right] = np.maximum(ramp[left:right], value)
+                if left - edge >= 0:
+                    ramp[left - edge:left] = np.maximum(
+                        ramp[left - edge:left], value * np.linspace(0.0, 1.0, edge))
+                if right + edge <= w:
+                    ramp[right:right + edge] = np.maximum(
+                        ramp[right:right + edge], value * np.linspace(1.0, 0.0, edge))
+            map_ = (np.clip(ramp, 0.0, 1.0) * 255).astype(np.uint8)
+        else:
+            if t <= line.reveal_start:
+                return None
+            span = max(1e-3, line.reveal_end - line.reveal_start)
+            progress = smoothstep((t - line.reveal_start) / span)
+            if progress >= 1.0:
+                return None if False else np.full(w, 255, np.uint8)
+            # Yumuşak kenar: metin genişliğinin ~%18'i + font payı
+            edge = max(6.0, line.font_size * MASK_EDGE_RATIO, length * 0.10)
+            # Kenar, satırı tamamen geçer: x = progress*(length+edge) - edge/2
+            head = progress * (length + edge)
+            x = np.arange(w, dtype=np.float32)
+            linear = np.clip((head - x) / edge, 0.0, 1.0)
+            # smoothstep (vektör): yumuşak, düz kenar yerine gradyan kenar
+            eased = linear * linear * (3.0 - 2.0 * linear)
+            map_ = (eased * 255).astype(np.uint8)
+        # Tam görünürse haritaya gerek yok
+        if map_.min(initial=255) >= 255:
+            return None
+        return map_
+
+    def _compose_layer(self, line: TextLine, key: tuple) -> _LineLayer:
+        """Satır katmanını (önbelleklenmiş glif + maske) üretir."""
+        full_alpha, shadow = self._line_glyphs(line)
+        reveal = getattr(self, "_reveal_cache", {}).get(id(line), None)
+        alpha = full_alpha
+        if reveal is not None:
+            alpha = (full_alpha.astype(np.uint16) * reveal.astype(np.uint16)[None, :]
+                     // 255).astype(np.uint8)
+            shadow = (shadow.astype(np.uint16) * reveal.astype(np.uint16)[None, :]
+                      // 255).astype(np.uint8)
         # Toplam alfa ve premultiplied renk: tek geçişli birleştirme
         at = alpha.astype(np.uint16)
         ast = shadow.astype(np.uint16)
         combined = np.minimum(255, at + ast).astype(np.uint8)
         color = np.array(self.layout.color, dtype=np.uint16)
         shadow_color = np.array((6, 5, 4), dtype=np.uint16)
-        premul = ((at[..., None] * color + ast[..., None] * shadow_color) // 255).astype(np.uint8)
+        premul = ((at[..., None] * color + ast[..., None] * shadow_color) // 255
+                  ).astype(np.uint8)
         font = load_font(self.spec.font_family, line.weight, line.font_size)
         x0, y0, _, _ = self._line_bbox(line, font)
         layer = _LineLayer()
@@ -491,6 +590,16 @@ class TextOverlay:
         layer.x = x0
         layer.y = y0
         return layer
+
+    def _line_glyphs(self, line: TextLine) -> tuple[np.ndarray, np.ndarray]:
+        """Tam satır glif maskesi (önbellekli)."""
+        cache = getattr(self, "_glyph_cache", None)
+        if cache is None:
+            cache = self._glyph_cache = {}
+        key = id(line)
+        if key not in cache:
+            cache[key] = self._glyph_masks(line)
+        return cache[key]
 
     @staticmethod
     def _blend(frame: np.ndarray, alpha: np.ndarray, premul: np.ndarray, x: int, y: int) -> None:
@@ -503,23 +612,6 @@ class TextOverlay:
         içinde yapılır; asla boş ROI ile cv2 çağrılmaz.
         """
         blend_over(frame, alpha, premul, int(x), int(y))
-
-    def _state_for(self, line: TextLine, t: float, fade: float) -> tuple[int, int]:
-        """(tam yazılmış karakter sayısı, ilk kısmi karakterin alfa kademesi)."""
-        if line.kind != "body":
-            return len(line.text), 0
-        n_full = 0
-        partial = 0
-        for i, rt in enumerate(line.char_times):
-            e = (t - rt) / max(1e-3, self.spec.char_fade)
-            if e >= 1.0:
-                n_full = i + 1
-            elif e > 0.0:
-                partial = int(round(255 * (0.5 - 0.5 * math.cos(math.pi * min(1.0, e))))) // 16
-                break
-            else:
-                break
-        return n_full, min(15, partial)
 
     def composite(self, frame: np.ndarray, t: float) -> None:
         lay = self.layout
@@ -547,18 +639,22 @@ class TextOverlay:
                 self._blend(frame, a, p, x, y)
 
         # 3) Satırlar
-        cursor_drawn = False
         for idx, line in enumerate(lay.lines):
             if line.kind != "body":
                 reveal = smoothstep((t - 0.25) / 0.8)
                 if reveal <= 0.0:
                     continue
-                key = ("s", idx, int(round(reveal * 255)) // 8)
-                if reveal >= 0.999:
-                    key = ("s", idx, 255)
+                key = ("s", idx, min(31, int(round(reveal * 31))))
                 layer = self._layers.get(idx)
                 if layer is None or layer.key != key:
-                    layer = self._compose_layer(line, key, len(line.text), 0.0, reveal)
+                    self._reveal_cache = {}
+                    layer = self._compose_layer(line, key)
+                    # Statik satırlarda alfa animasyonu katmana uygulanır
+                    if reveal < 0.999:
+                        layer.alpha = (layer.alpha.astype(np.uint16)
+                                       * int(round(reveal * 255)) // 255).astype(np.uint8)
+                        layer.premul = (layer.premul.astype(np.uint16)
+                                        * int(round(reveal * 255)) // 255).astype(np.uint8)
                     self._layers[idx] = layer
                 if fade < 0.999:
                     self._apply_with_fade(frame, layer, fade)
@@ -566,26 +662,21 @@ class TextOverlay:
                     self._blend(frame, layer.alpha, layer.premul, layer.x, layer.y)
                 continue
 
-            n_full, partial_bucket = self._state_for(line, t, fade)
-            if n_full == 0 and partial_bucket == 0:
+            # --- Gövde: akıcı maske veya kelime kelime ---
+            reveal = self._reveal_map(line, t)
+            if reveal is None and t < line.reveal_start:
                 continue
-            partial_alpha = partial_bucket * 16 / 255.0
-            fade_bucket = int(round(fade * 255)) // 8 if fade < 0.999 else 63
-            key = (n_full, partial_bucket, fade_bucket)
-            layer = self._layers.get(idx)
-            if layer is None or layer.key != key:
-                layer = self._compose_layer(line, key, n_full, partial_alpha,
-                                            fade if fade < 0.999 else 1.0)
-                self._layers[idx] = layer
-            self._blend(frame, layer.alpha, layer.premul, layer.x, layer.y)
-
-            # İmleç: son yazılan karakterin hemen ardında
-            if self.spec.cursor and not cursor_drawn and n_full < len(line.text):
-                self._draw_cursor(frame, line, n_full, t, fade)
-                cursor_drawn = True
-            elif self.spec.cursor and not cursor_drawn and idx == self._last_body_index() and n_full >= len(line.text):
-                self._draw_cursor(frame, line, len(line.text), t, fade, after_end=True)
-                cursor_drawn = True
+            # Hafif yukarı kayma: satır belirirken 6 px aşağıdan gelir
+            drift = drift_offset(t, line.reveal_start, line.reveal_end, pixels=6.0)
+            state_key = int(round(t * 12))            # 1/12 sn kare anahtarı
+            key = ("b", idx, state_key, int(round(fade * 63)))
+            self._reveal_cache = {id(line): reveal}
+            layer = self._compose_layer(line, key)
+            if fade < 0.999:
+                self._apply_with_fade(frame, layer, fade, dy=int(round(drift)))
+            else:
+                self._blend(frame, layer.alpha, layer.premul, layer.x,
+                            layer.y + int(round(drift)))
 
     def _last_body_index(self) -> int:
         for i in range(len(self.layout.lines) - 1, -1, -1):
@@ -593,42 +684,11 @@ class TextOverlay:
                 return i
         return -1
 
-    def _apply_with_fade(self, frame: np.ndarray, layer: _LineLayer, fade: float) -> None:
+    def _apply_with_fade(self, frame: np.ndarray, layer: _LineLayer, fade: float,
+                         dy: int = 0) -> None:
         a = (layer.alpha.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
         p = (layer.premul.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
-        self._blend(frame, a, p, layer.x, layer.y)
-
-    def _draw_cursor(self, frame: np.ndarray, line: TextLine, n_chars: int, t: float,
-                     fade: float, after_end: bool = False) -> None:
-        font = load_font(self.spec.font_family, line.weight, line.font_size)
-        prefix = line.text[:n_chars]
-        advance = float(font.getlength(prefix))
-        gap = max(2.0, line.font_size * 0.06)
-        if line.anchor[0] == "l":
-            x = line.x_anchor + advance + gap
-        elif line.anchor[0] == "r":
-            x = line.x_anchor - float(font.getlength(line.text)) + advance + gap
-        else:
-            x = line.x_anchor - float(font.getlength(line.text)) / 2 + advance + gap
-        # Yanıp sönme (yumuşak)
-        blink = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(2 * math.pi * 1.1 * t))
-        alpha = int(230 * blink * fade)
-        if after_end:
-            alpha = int(alpha * 0.75)
-        if alpha <= 3:
-            return
-        cx = int(round(x))
-        cy = line.y_top + int(line.font_size * 0.12)
-        h = self.layout.cursor_height
-        w = max(2, int(line.font_size * 0.055))
-        geom = intersect_roi(cx, cy, w, h, frame.shape[1], frame.shape[0])
-        if geom is None:
-            return
-        x0, y0, x1, y1, _sx, _sy = geom
-        color = np.array(self.layout.color, dtype=np.uint16)
-        roi = frame[y0:y1, x0:x1].astype(np.uint16)
-        out = (roi * (255 - alpha) + color * alpha) // 255
-        frame[y0:y1, x0:x1] = out.astype(np.uint8)
+        self._blend(frame, a, p, layer.x, layer.y + int(dy))
 
 
 def render_text_preview(spec: TextSpec, width: int, height: int, duration: float,

@@ -9,6 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
+from . import icons
 from .audio_player import AudioPlayer
 
 
@@ -18,7 +19,7 @@ def _fmt(seconds: float) -> str:
 
 
 class PlayerWidget(QWidget):
-    """Kompakt çalar: ▶/❚❚ · 0:03 / 0:17 · ilerleme çubuğu."""
+    """Kompakt çalar: SVG oynat/durdur simgesi · 0:03 / 0:17 · ilerleme çubuğu."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -29,7 +30,10 @@ class PlayerWidget(QWidget):
 
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        self.btn_play = QPushButton("▶  Oynat")
+        self.btn_play = QPushButton("  Oynat")
+        self.btn_play.setIcon(icons.icon("play"))
+        self.btn_play.setIconSize(icons.icon_size(14))
+        self._playing_state = False
         self.btn_play.setProperty("accent", True)
         self.btn_play.setCursor(Qt.PointingHandCursor)
         self.btn_play.clicked.connect(self.toggle)
@@ -98,15 +102,22 @@ class PlayerWidget(QWidget):
         self._tick()
         return True
 
+    def _set_playing_label(self, playing: bool) -> None:
+        """Düğme metni + SVG simgesi (glif karakteri yok)."""
+        self.btn_play.setText("  Durdur" if playing else "  Oynat")
+        self.btn_play.setIcon(icons.icon("pause" if playing else "play"))
+        self.btn_play.setIconSize(icons.icon_size(14))
+        self._playing_state = playing
+
     def toggle(self) -> None:
         if self.player.is_playing():
             self.player.pause()
-            self.btn_play.setText("▶  Oynat")
+            self._set_playing_label(False)
             self._timer.stop()
             return
         ok = self.player.play()
         if ok:
-            self.btn_play.setText("❚❚  Durdur")
+            self._set_playing_label(True)
             self._timer.start()
             self.error_label.setVisible(False)
         else:
@@ -117,7 +128,7 @@ class PlayerWidget(QWidget):
 
     def stop(self) -> None:
         self.player.stop()
-        self.btn_play.setText("▶  Oynat")
+        self._set_playing_label(False)
         self._timer.stop()
         self.progress.setValue(0)
         self._tick()
@@ -130,11 +141,11 @@ class PlayerWidget(QWidget):
             self.progress.setValue(int(min(1.0, position / duration) * 1000))
         else:
             self.progress.setValue(0)
-        if self.player.is_playing() and self.btn_play.text().startswith("▶"):
-            self.btn_play.setText("❚❚  Durdur")
-        if not self.player.is_playing() and self.btn_play.text().startswith("❚❚"):
+        if self.player.is_playing() and not getattr(self, "_playing_state", False):
+            self._set_playing_label(True)
+        if not self.player.is_playing() and getattr(self, "_playing_state", False):
             if duration <= 0 or position >= duration - 0.15:
-                self.btn_play.setText("▶  Oynat")
+                self._set_playing_label(False)
                 self._timer.stop()
 
     def cleanup(self) -> None:

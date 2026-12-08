@@ -245,6 +245,26 @@ jobs:
           }
           Write-Host "RENDER TESTI GECTI."
 
+          Write-Host "=== 4c) Konsol penceresi acilmadigini dogrula (v1.2.1) ==="
+          # Kullanici bildirimi: render sirasinda ekranin ortasinda konsol penceresi
+          # beliriyordu. Alt surecler artik CREATE_NO_WINDOW + SW_HIDE ile baslar.
+          # Bu adim 3 sn'lik gercek bir render calistirir ve gorunur konsol
+          # penceresi sayisinin 0 oldugunu dogrular.
+          $consoleLog = Join-Path $logs "console_check.log"
+          & pwsh -NoProfile -File tools/check_no_console_windows.ps1 `
+                -Exe $installedExe `
+                -ExtraArgs @("--render-test", "--render-out", (Join-Path $env:RUNNER_TEMP "consolecheck"),
+                             "--log", (Join-Path $logs "console_render.log")) `
+                -Seconds 30 -LogPath $consoleLog
+          if ($LASTEXITCODE -ne 0) {
+            $detail = if (Test-Path $consoleLog) { Get-Content $consoleLog -Raw } else { "" }
+            $detail = ($detail -replace "`r?`n", "%0A").Replace("%", "%25").Replace("%250A", "%0A")
+            if ($detail.Length -gt 2000) { $detail = $detail.Substring(0, 2000) }
+            Write-Host "::error title=Konsol penceresi::$detail"
+            throw "Render sirasinda konsol penceresi acildi (v1.2.1 regresyonu)"
+          }
+          Write-Host "KONSOL PENCERESI KONTROLU GECTI."
+
           Write-Host "=== 5) Sessiz kaldirma ==="
           $uninst = Join-Path $target "unins000.exe"
           if (-not (Test-Path $uninst)) {
