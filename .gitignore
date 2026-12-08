@@ -4,6 +4,8 @@
 /backgrounds/
 /demo_output/
 *.part
+/smoke.log
+/*.zip
 .venv/
 build/
 dist/

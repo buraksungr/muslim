@@ -17,6 +17,28 @@ arka planla çalışmaya devam eder.
 
 ---
 
+## İndir (en kolay yol)
+
+Hazır Windows sürümü — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
+
+1. **[ShortsStudio-windows-x64.zip](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-windows-x64.zip)** dosyasını indirin
+   (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
+2. Zip'i **bir klasöre çıkarın** (tüm dosyalar birlikte kalmalı — exe tek başına taşınmaz).
+3. **`ShortsStudio.exe`** dosyasına çift tıklayın.
+
+> Windows SmartScreen "bilinmeyen yayımcı" uyarısı verirse: **Ek bilgi → Yine de çalıştır**.
+> Dosyaları taşımadan önce çıkarmanız yeterlidir.
+
+Doğrulama (isteğe bağlı):
+
+```bat
+ShortsStudio.exe --selftest --with-gui
+```
+
+Çıktı `Sonuç: TÜM KONTROLLER GEÇTİ` ile bitiyorsa her şey hazırdır.
+
+---
+
 ## İçindekiler
 
 1. [Özellikler](#1-özellikler)
@@ -52,6 +74,9 @@ arka planla çalışmaya devam eder.
 ---
 
 ## 2. Kurulum (Windows)
+
+> Hazır `.exe` paketini kullanacaksanız yukarıdaki [İndir](#i̇ndir-en-kolay-yol)
+> bölümü yeterlidir; bu bölüm kaynaktan çalıştırmak/derlemek içindir.
 
 ### 2.0 Gereksinimler
 
@@ -270,8 +295,34 @@ output/
 
 ## 8. .exe paketleme
 
+### 8.1 GitHub Actions ile otomatik sürüm (önerilen)
+
+`.github/workflows/release.yml` üç iş yapar:
+
+| Tetikleyici | Sonuç |
+|---|---|
+| `v*` biçiminde **tag push** (örn. `v1.0.0`) | Testler → derleme → **GitHub Release** + `ShortsStudio-windows-x64.zip` + artifact |
+| **workflow_dispatch** (elle) | Testler → derleme → zip **artifact** olarak yüklenir |
+
+Akış: `windows-latest` + Python 3.11 → `checkout` → `setup-python` (pip cache) →
+`pip install -r requirements.txt` + `pytest`/`pyinstaller` → **`pytest -m "not slow"`** →
+`build_windows.bat /ci` (spec ile derleme) → içerik doğrulama (exe, FFmpeg, fontlar,
+`qwindows.dll`) → **smoke test: `ShortsStudio.exe --selftest --with-gui` çıkışı 0** →
+`Compress-Archive` → artifact → tag ise `softprops/action-gh-release`
+(`generate_release_notes: true`, `permissions: contents: write`).
+
+Yeni sürüm çıkarmak için:
+
 ```bat
-build_windows.bat
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+### 8.2 Yerelde paketleme
+
+```bat
+build_windows.bat            REM etkileşimli (sonunda pause)
+build_windows.bat /ci        REM CI modu: pause yok, hata kodlarıyla çıkar
 ```
 
 Betik: sanal ortam → `requirements-dev.txt` → FFmpeg ikilisini önceden indir →
@@ -362,7 +413,8 @@ daktilo zamanlamasının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktıs�
 | Türkçe harfler kutu görünüyor | `python -m shorts_studio --selftest` ile font kontrolü yapın; `assets/fonts` klasörü eksik olmamalı. |
 | Render çok yavaş | Ayarlar → Kodlayıcı hızı `veryfast`, CRF 20–22, önizleme kalitesi `low`. |
 | Önizleme boş | `Ctrl+P`; önizleme ilk seferde ~3 sn, sonra ~0,3 sn (önbellek). |
-| `.exe` başlamıyor | `dist\ShortsStudio\ShortsStudio.exe --selftest` çıktısına bakın; antivirüs karantinası olabilir. |
+| `.exe` başlamıyor | Zip'i **çıkararak** çalıştırın (zip içinden çalıştırmayın). Sessiz kaldıysa `ShortsStudio.exe --selftest --with-gui > log.txt 2>&1` ile günlüğe bakın (exe konsolsuz derlenmiştir). Antivirüs karantinası da olabilir. |
+| SmartScreen uyarısı | İmzasız açık kaynak derlemesi olduğu için normaldir: **Ek bilgi → Yine de çalıştır**. |
 | Ses eklenmiyor | `.mp3/.wav/.m4a/.aac/.ogg/.opus/.flac` desteklenir; dosya bozuksa uyarı verilip sessiz devam edilir. |
 
 ---

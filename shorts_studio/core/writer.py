@@ -22,19 +22,62 @@ class WriterError(RuntimeError):
     pass
 
 
-def _ffmpeg_exe() -> str:
+def resolve_ffmpeg() -> str | None:
+    """FFmpeg ikilisini şu sırayla arar:
+
+    1. ``SHORTS_STUDIO_FFMPEG`` ortam değişkeni
+    2. PyInstaller paketi: ``sys._MEIPASS/imageio_ffmpeg/binaries`` (Windows'ta .exe)
+       — bu klasör spec dosyasında açıkça ``datas`` olarak eklenir
+    3. ``imageio_ffmpeg.get_ffmpeg_exe()`` (kurulu paket / sistem)
+    4. Sistem PATH'indeki ``ffmpeg``
+    """
     env = os.environ.get("SHORTS_STUDIO_FFMPEG")
     if env and Path(env).exists():
         return env
+
+    def _first_valid(paths) -> str | None:
+        for candidate in paths:
+            try:
+                if (candidate.is_file() and candidate.stat().st_size > 1_000_000
+                        and (candidate.suffix.lower() in (".exe", "") or
+                             os.name != "nt" and os.access(candidate, os.X_OK))):
+                    return str(candidate)
+            except OSError:
+                continue
+        return None
+
+    roots: list[Path] = []
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        roots.append(Path(frozen_root))
+    roots.append(Path(sys.executable).resolve().parent)
+    for root in roots:
+        found = _first_valid(sorted((root / "imageio_ffmpeg" / "binaries").glob("ffmpeg*")))
+        if found:
+            return found
+        found = _first_valid(sorted(root.glob("ffmpeg*.exe")))
+        if found:
+            return found
+
     try:
         import imageio_ffmpeg
 
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception as exc:  # pragma: no cover - kurulum sorunu
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).exists():
+            return exe
+    except Exception:  # noqa: BLE001 - aşağıdaki yedeğe geç
+        pass
+    return shutil.which("ffmpeg")
+
+
+def _ffmpeg_exe() -> str:
+    exe = resolve_ffmpeg()
+    if not exe:
         raise WriterError(
             "FFmpeg bulunamadı. `pip install imageio-ffmpeg` kurun ya da "
             "SHORTS_STUDIO_FFMPEG ortam değişkeniyle ffmpeg yolunu belirtin."
-        ) from exc
+        )
+    return exe
 
 
 def ffmpeg_path() -> str:

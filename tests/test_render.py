@@ -6,6 +6,7 @@ için ``pytest -m "not slow"`` ile kısa testler seçilebilir.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -237,3 +238,83 @@ def test_render_with_audio_and_fades(tmp_path: Path) -> None:
     assert mid_rms > 0
     assert start_rms < mid_rms * 0.35, (start_rms, mid_rms)
     assert end_rms < mid_rms * 0.60, (end_rms, mid_rms)
+
+
+# --------------------------------------------------------------------------- #
+# Paketleme / dağıtım sözleşmeleri (CI'da kırılmasın diye burada doğrulanır)
+# --------------------------------------------------------------------------- #
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_launcher_entrypoint_is_importable() -> None:
+    """PyInstaller giriş noktası (launcher.py) mutlak importlarla çalışmalı."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ss_launcher", ROOT / "launcher.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)          # göreli import kırılırsa burada patlar
+    assert callable(module.main if hasattr(module, "main") else module._run)
+
+
+def test_selftest_module_runs_as_script() -> None:
+    """``__main__.py`` script olarak da (frozen/dry-run) çalışabilmeli."""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "shorts_studio" / "__main__.py"), "--version"],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "SHORTS_STUDIO_HOME": str(ROOT / "userdata_test")},
+    )
+    assert proc.returncode == 0, proc.stderr[-800:]
+    assert "Shorts Studio" in proc.stdout
+
+
+def test_resolve_ffmpeg_finds_binary() -> None:
+    from shorts_studio.core.writer import resolve_ffmpeg
+
+    exe = resolve_ffmpeg()
+    assert exe and Path(exe).exists()
+
+
+def test_spec_declares_ffmpeg_and_fonts() -> None:
+    """spec dosyası FFmpeg ikilisini ve fontları pakete koymayı bildirmeli."""
+    spec = (ROOT / "shorts_studio.spec").read_text(encoding="utf-8")
+    assert "imageio_ffmpeg/binaries" in spec
+    assert "assets/fonts" in spec
+    assert "launcher.py" in spec           # göreli import tuzağına geri dönülmesin
+    assert "console=False" in spec
+
+
+def test_workflow_contract() -> None:
+    """release.yml temel gereksinimleri karşılamalı (tag tetiği, windows, artifact, release)."""
+    wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "tags:" in wf and '"v*"' in wf
+    assert "workflow_dispatch" in wf
+    assert "windows-latest" in wf
+    assert 'python-version: ${{ env.PYTHON_VERSION }}' in wf or "3.11" in wf
+    assert "cache: pip" in wf
+    assert 'pytest -m "not slow"' in wf
+    assert "build_windows.bat" in wf
+    assert "Compress-Archive" in wf
+    assert "ShortsStudio-windows-x64.zip" in wf
+    assert "softprops/action-gh-release" in wf
+    assert "generate_release_notes: true" in wf
+    assert "contents: write" in wf
+    assert "upload-artifact" in wf            # workflow_dispatch → artifact
+    assert "--selftest" in wf                 # exe smoke testi
+
+
+def test_bat_has_no_blocking_pause_in_ci() -> None:
+    """build_windows.bat CI modunda pause yapmamalı; her pause koşullu olmalı."""
+    bat = (ROOT / "build_windows.bat").read_text(encoding="utf-8", errors="replace")
+    assert "/ci" in bat.lower()
+    for line in bat.splitlines():
+        stripped = line.strip().lower()
+        if stripped.startswith("rem ") or stripped.startswith("::"):
+            continue                      # yorum satırları komut değildir
+        if stripped == "pause":
+            raise AssertionError("Koşulsuz 'pause' satırı CI'yı kilitler")
+        if "pause" in stripped and "ci_mode" not in stripped:
+            raise AssertionError(f"Koşulsuz pause: {line.strip()}")
