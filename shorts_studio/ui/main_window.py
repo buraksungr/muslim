@@ -31,6 +31,13 @@ from .workers import FunctionWorker, QueueWorker, RenderWorker
 PREVIEW_SIZES = {"low": (540, 960), "medium": (720, 1280), "high": (1080, 1920)}
 
 
+def _maqam_map() -> dict[str, str]:
+    """{anahtar: görünen ad} — kütüphane kaydından makam anahtarına dönmek için."""
+    from ..core.music_model import MAQAMS
+
+    return {key: maqam.name for key, maqam in MAQAMS.items()}
+
+
 # --------------------------------------------------------------------------- #
 # Küçük yardımcılar
 # --------------------------------------------------------------------------- #
@@ -161,6 +168,7 @@ class MainWindow(QMainWindow):
         self._build_tab_content()
         self._build_tab_background()
         self._build_tab_text()
+        self._build_tab_music()
 
         splitter.addWidget(left)
 
@@ -602,6 +610,440 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         self.tabs.addTab(self._scrollable(page), "3 · Yazı")
 
+    # --------------------------------------------------------------- Müzik
+    def _build_tab_music(self) -> None:
+        """4 · Müzik — her video için ayrı: yerleşik üretim / Lyria / kütüphane / yok."""
+        from ..core.music_model import BASE_NOTE_LABELS, MAQAM_CHOICES, MOODS, MUSIC_MODES
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 8, 4, 4)
+
+        mode_box = QGroupBox("Müzik kaynağı (bu video için)")
+        mode_form = QFormLayout(mode_box)
+        self.music_mode = QComboBox()
+        for key, label in MUSIC_MODES.items():
+            mark = "  ·  deneysel" if key == "ai" else ""
+            self.music_mode.addItem(f"{label}{mark}", key)
+        self.music_mode.currentIndexChanged.connect(self._on_music_mode_changed)
+        mode_form.addRow("Mod:", self.music_mode)
+        self.music_hint = _hint("")
+        mode_form.addRow(self.music_hint)
+        layout.addWidget(mode_box)
+
+        # --- a) yerleşik üretici ---
+        self.builtin_box = QGroupBox("Yerleşik üretici — internetsiz, telifsiz, sözsüz")
+        bform = QFormLayout(self.builtin_box)
+        self.maqam_combo = QComboBox()
+        for key, name in MAQAM_CHOICES.items():
+            self.maqam_combo.addItem(name, key)
+        self.maqam_combo.currentIndexChanged.connect(self._on_music_edited)
+        bform.addRow("Makam:", self.maqam_combo)
+
+        self.base_note_combo = QComboBox()
+        for key, label in BASE_NOTE_LABELS.items():
+            self.base_note_combo.addItem(label, key)
+        self.base_note_combo.currentIndexChanged.connect(self._on_music_edited)
+        bform.addRow("Karar (baz ses):", self.base_note_combo)
+
+        self.mood_combo = QComboBox()
+        for key, meta in MOODS.items():
+            self.mood_combo.addItem(meta["label"], key)
+        self.mood_combo.currentIndexChanged.connect(self._on_music_edited)
+        bform.addRow("Duygu:", self.mood_combo)
+
+        seed_row = QHBoxLayout()
+        self.music_seed = QSpinBox()
+        self.music_seed.setRange(0, 999999)
+        self.music_seed.setValue(94)
+        self.music_seed.valueChanged.connect(self._on_music_edited)
+        seed_rand = _button("Rastgele")
+        seed_rand.clicked.connect(
+            lambda: self.music_seed.setValue(int(np.random.randint(0, 999999))))
+        seed_row.addWidget(self.music_seed, 1)
+        seed_row.addWidget(seed_rand)
+        bform.addRow("Tohum (seed):", self._wrap(seed_row))
+
+        self.percussion_check = QCheckBox("Çok hafif def/bendir ritmi (~50–60 BPM)")
+        self.percussion_check.setChecked(True)
+        self.percussion_check.toggled.connect(self._on_music_edited)
+        bform.addRow(self.percussion_check)
+
+        gen_row = QHBoxLayout()
+        self.btn_music_generate = _button("♪ Müzik üret", accent=True)
+        self.btn_music_generate.setToolTip(
+            "Seçili makam/duygu/tohumla müzik üretir ve kütüphaneye kaydeder")
+        self.btn_music_generate.clicked.connect(self._generate_music)
+        self.btn_music_preview_toggle = _button("▶ Ön dinle")
+        self.btn_music_preview_toggle.clicked.connect(self._toggle_music_preview)
+        gen_row.addWidget(self.btn_music_generate, 1)
+        gen_row.addWidget(self.btn_music_preview_toggle)
+        bform.addRow(self._wrap(gen_row))
+        bform.addRow(_hint(
+            "Ney benzeri solo + drone (karar & beşli) + uzun yumuşak yankı. "
+            "Perdeler cent cinsinden (dörtte bir ses dahil), 12-TET'e yuvarlanmaz. "
+            "Aynı tohum her zaman aynı müziği verir."))
+        layout.addWidget(self.builtin_box)
+
+        # --- b) Lyria ---
+        self.ai_box = QGroupBox("Yapay zekâ — Lyria RealTime (deneysel, mevcut Gemini anahtarı)")
+        aform = QFormLayout(self.ai_box)
+        self.lyria_prompt = QPlainTextEdit()
+        self.lyria_prompt.setPlainText("sufi ney, ambient, meditative, instrumental, "
+                                       "no vocals, slow, reverb")
+        self.lyria_prompt.setMaximumHeight(74)
+        self.lyria_prompt.textChanged.connect(self._on_music_edited)
+        aform.addRow("Prompt (ağırlıklı):", self.lyria_prompt)
+        from ..services import lyria
+
+        self.lyria_note = _hint(lyria.availability_note() + " Ek API anahtarı gerekmez.")
+        aform.addRow(self.lyria_note)
+        self.btn_lyria_generate = _button("Yapay zekâ müziği üret (deneysel)")
+        self.btn_lyria_generate.clicked.connect(self._generate_ai_music)
+        aform.addRow(self.btn_lyria_generate)
+        layout.addWidget(self.ai_box)
+
+        # --- c) kütüphane / kendi dosyam ---
+        self.library_box = QGroupBox("Müzik kütüphanesi / kendi dosyam")
+        lform = QVBoxLayout(self.library_box)
+        self.music_list = QListWidget()
+        self.music_list.setMinimumHeight(150)
+        self.music_list.currentItemChanged.connect(self._on_track_selected)
+        lform.addWidget(self.music_list)
+        lib_row = QHBoxLayout()
+        self.btn_music_use = _button("Bu müziği kullan")
+        self.btn_music_use.clicked.connect(self._use_selected_track)
+        self.btn_music_lib_preview = _button("▶ Ön dinle")
+        self.btn_music_lib_preview.clicked.connect(self._toggle_music_preview)
+        self.btn_music_import = _button("Dosyadan ekle…")
+        self.btn_music_import.setToolTip("mp3, wav, ogg, m4a — kütüphaneye kopyalanır")
+        self.btn_music_import.clicked.connect(self._import_music_file)
+        self.btn_music_delete = _button("Sil", tooltip="Seçili müziği kütüphaneden sil")
+        self.btn_music_delete.setProperty("danger", True)
+        self.btn_music_delete.clicked.connect(self._delete_music_track)
+        lib_row.addWidget(self.btn_music_use, 1)
+        lib_row.addWidget(self.btn_music_lib_preview)
+        lib_row.addWidget(self.btn_music_import)
+        lib_row.addWidget(self.btn_music_delete)
+        lform.addLayout(lib_row)
+        lform.addWidget(_hint(
+            "Kendi müziğinizi kullanırsanız telif sorumluluğu size aittir. "
+            "Süre video süresine kırpılır/döngüye alınır, dikiş duyulmaz."))
+        layout.addWidget(self.library_box)
+
+        # --- ortak: ses düzeyi ---
+        mix_box = QGroupBox("Müzik ses düzeyi")
+        mform = QFormLayout(mix_box)
+        self.music_volume = QSlider(Qt.Horizontal)
+        self.music_volume.setRange(0, 100)
+        self.music_volume.setValue(22)
+        self.music_volume_label = QLabel("22%")
+        self.music_volume.valueChanged.connect(self._on_music_volume_changed)
+        mvol_row = QHBoxLayout()
+        mvol_row.addWidget(self.music_volume, 1)
+        mvol_row.addWidget(self.music_volume_label)
+        mform.addRow("Seviye:", self._wrap(mvol_row))
+        mform.addRow(_hint(
+            "Varsayılan çok alçaktır: yazıyı ve atmosferi bastırmaz. "
+            "Her videoda 1 sn fade-in / 1,5 sn fade-out uygulanır."))
+        layout.addWidget(mix_box)
+
+        layout.addStretch(1)
+        self.tabs.addTab(self._scrollable(page), "4 · Müzik")
+        self._refresh_music_list()
+
+    # ---------------------------------------------------------- müzik yardımcıları
+    def _current_track(self):
+        from ..core.music_library import load_catalog
+
+        item = self.music_list.currentItem() if hasattr(self, "music_list") else None
+        if item is None:
+            return None
+        track_id = item.data(Qt.UserRole)
+        for track in load_catalog():
+            if track.id == track_id:
+                return track
+        return None
+
+    def _refresh_music_list(self) -> None:
+        from ..core.music_library import load_catalog
+
+        if not hasattr(self, "music_list"):
+            return
+        current = self._current_track()
+        self.music_list.blockSignals(True)
+        self.music_list.clear()
+        for track in load_catalog():
+            item = QListWidgetItem(track.label())
+            item.setData(Qt.UserRole, track.id)
+            icon = {"builtin": "♪", "ai": "✦", "file": "📁"}.get(track.source, "♪")
+            item.setText(f"{icon}  {item.text()}")
+            self.music_list.addItem(item)
+            if current and track.id == current.id:
+                self.music_list.setCurrentItem(item)
+        self.music_list.blockSignals(False)
+
+    def _on_track_selected(self, *_args) -> None:
+        track = self._current_track()
+        if track is not None:
+            self._set_status(f"Seçili müzik: {track.label()}")
+
+    def _on_music_mode_changed(self, *_args) -> None:
+        mode = self.music_mode.currentData() if hasattr(self, "music_mode") else "builtin"
+        self.builtin_box.setVisible(mode == "builtin")
+        self.ai_box.setVisible(mode == "ai")
+        self.library_box.setVisible(mode in ("library", "builtin", "ai"))
+        hints = {
+            "builtin": "Ücretsiz, internetsiz. Sadece enstrümantal; telifsiz.",
+            "ai": "Lyria RealTime deneysel bir modeldir; erişim garanti değildir. "
+                  "Erişim yoksa yerleşik üreticiye düşülür.",
+            "library": "Kütüphaneden seçin veya kendi dosyanızı ekleyin.",
+            "none": "Video sessiz (müzik yok) üretilir.",
+        }
+        self.music_hint.setText(hints.get(mode, ""))
+        self._on_music_edited()
+
+    def _on_music_volume_changed(self, value: int) -> None:
+        if hasattr(self, "music_volume_label"):
+            self.music_volume_label.setText(f"{value}%")
+        self._on_music_edited()
+
+    def _on_music_edited(self, *_args) -> None:
+        if getattr(self, "_loading_ui", False):
+            return
+        self._collect_spec()
+        self.dirty = True
+        self._set_window_title()
+
+    def _music_spec_values(self, spec=None):
+        """UI'daki müzik alanlarını mevcut spec'e yazar (eller)."""
+        spec = spec or self.spec
+        music = spec.music
+        music.mode = self.music_mode.currentData() or "builtin"
+        music.maqam = self.maqam_combo.currentData() or "huseyni"
+        music.base_note = self.base_note_combo.currentData() or "D"
+        music.mood = self.mood_combo.currentData() or "sakin"
+        music.seed = int(self.music_seed.value())
+        music.percussion = self.percussion_check.isChecked()
+        music.volume = self.music_volume.value() / 100.0
+        music.fade_in = 1.0
+        music.fade_out = 1.5
+        if music.mode == "ai":
+            music.title = music.title or "Lyria RealTime"
+        return music
+
+    def _generate_music(self) -> None:
+        """Yerleşik üretici ile müzik üret → kütüphaneye kaydet."""
+        from ..core.music_builtin import generate_music
+
+        music = self._music_spec_values()
+        duration = float(self.duration_slider.value())
+        self.btn_music_generate.setEnabled(False)
+        self._set_status("Müzik üretiliyor (yerleşik)…")
+
+        def job(ctx):
+            ctx.progress(20.0, "Sentezleniyor…")
+            audio, sr = generate_music(music, duration, seed=music.seed)
+            from ..core.music_library import save_generated
+
+            track = save_generated(audio, sr, spec=music)
+            return track, audio, sr
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(self._on_music_generated)
+        worker.failed.connect(lambda msg: self._music_failed("Müzik üretilemedi", msg))
+        worker.finished.connect(lambda: self.btn_music_generate.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_music_generated(self, payload) -> None:
+        track, audio, sr = payload
+        self._refresh_music_list()
+        # üretilen müziği otomatik seç ve kullan
+        for row in range(self.music_list.count()):
+            item = self.music_list.item(row)
+            if item.data(Qt.UserRole) == track.id:
+                self.music_list.setCurrentItem(item)
+                break
+        self._apply_track_to_spec(track)
+        self._play_audio(audio, sr)
+        self._set_status(f"✓ Müzik hazır: {track.label()} → {track.path.name}")
+
+    def _generate_ai_music(self) -> None:
+        """Lyria ile deneysel üretim; başarısızsa yerleşik üreticiye düşer."""
+        from ..services import lyria
+
+        if not self.settings.get("gemini_api_key", ""):
+            QMessageBox.information(
+                self, "Gemini anahtarı gerekli",
+                "Lyria mevcut Gemini anahtarını kullanır (ek anahtar gerekmez).\n"
+                "Ayarlar → API Anahtarları bölümünden girin ya da yerleşik üreticiyi kullanın.")
+            return
+        prompt = self.lyria_prompt.toPlainText().strip() or lyria.DEFAULT_PROMPTS[0]
+        duration = float(self.duration_slider.value())
+        key = self.settings.get("gemini_api_key", "")
+        music = self._music_spec_values()
+        self.btn_lyria_generate.setEnabled(False)
+        self._set_status("Lyria müziği isteniyor (deneysel)…")
+
+        def job(ctx):
+            ctx.progress(10.0, "Lyria bağlanıyor…")
+            from ..core.music_model import mood_of
+
+            result = lyria.generate(prompt, duration, api_key=key,
+                                    bpm=int(mood_of(music)["bpm"]))
+            from ..core.music_builtin import apply_reverb, normalize
+            from ..core.music_library import save_ai_audio
+
+            audio = normalize(apply_reverb(result.audio, result.sample_rate, mix=0.25))
+            track = save_ai_audio(audio, result.sample_rate, prompt=result.prompt,
+                                  duration=duration)
+            return track, audio, result.sample_rate, ""
+
+        def fallback(reason: str):
+            self._set_status("Lyria kullanılamadı — yerleşik üreticiye geçildi")
+            self._log(f"Lyria: {reason}")
+            QMessageBox.information(
+                self, "Lyria kullanılamıyor",
+                f"{reason}\n\nYerleşik üretici (internetsiz, telifsiz) ile devam ediliyor.")
+            self.music_mode.setCurrentIndex(max(0, self.music_mode.findData("builtin")))
+            self._generate_music()
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(self._on_ai_music_ok)
+        worker.failed.connect(fallback)
+        worker.finished.connect(lambda: self.btn_lyria_generate.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_ai_music_ok(self, payload) -> None:
+        track, audio, sr, _note = payload
+        self._on_music_generated((track, audio, sr))
+
+    def _maqam_map(self):
+        return _maqam_map()
+
+    def _music_failed(self, title: str, message: str) -> None:
+        first = message.splitlines()[0] if message else "bilinmeyen hata"
+        self._log(f"{title}: {first}")
+        self._set_status(f"{title}: {first}")
+        QMessageBox.warning(self, title, first)
+
+    def _apply_track_to_spec(self, track) -> None:
+        music = self.spec.music
+        music.path = str(track.path)
+        music.title = track.title
+        music.source = track.describe()
+        if track.source == "builtin":
+            if track.maqam:
+                for key, maqam in _maqam_map().items():
+                    if maqam.lower() == str(track.maqam).lower():
+                        music.maqam = key
+                        break
+            music.seed = int(track.seed or music.seed)
+        music.mode = "library" if track.source == "file" else music.mode
+        if track.source == "ai":
+            music.mode = "library"          # üretilmiş dosya olarak kullan
+            music.title = track.title or "Lyria RealTime"
+        self._on_music_edited()
+
+    def _use_selected_track(self) -> None:
+        track = self._current_track()
+        if track is None:
+            QMessageBox.information(self, "Müzik", "Önce kütüphaneden bir müzik seçin.")
+            return
+        self._apply_track_to_spec(track)
+        self._set_status(f"Müzik kullanılacak: {track.label()}")
+
+    def _import_music_file(self) -> None:
+        from ..core.music_library import import_file
+
+        exts = " *.mp3 *.wav *.ogg *.m4a *.aac *.flac *.opus"
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Müzik dosyası seç", "", f"Ses dosyaları ({exts.strip()})")
+        if not path:
+            return
+        try:
+            track = import_file(path)
+        except (OSError, FileNotFoundError) as exc:
+            QMessageBox.warning(self, "Müzik eklenemedi", str(exc))
+            return
+        self._refresh_music_list()
+        self._set_status(f"Kütüphaneye eklendi: {track.title} — telif sorumluluğu sizde.")
+
+    def _delete_music_track(self) -> None:
+        from ..core.music_library import remove_track
+
+        track = self._current_track()
+        if track is None:
+            return
+        if QMessageBox.question(
+                self, "Müziği sil", f"“{track.title or track.filename}” silinsin mi?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        remove_track(track.id)
+        self._refresh_music_list()
+        self._set_status("Müzik kütüphaneden silindi.")
+
+    # ---------------------------------------------------------- ön dinleme
+    def _play_audio(self, audio, sample_rate: int) -> None:
+        """Üretilen diziyi geçici WAV'a yazıp çalar (Qt Multimedia varsa)."""
+        import tempfile
+
+        from ..core.music_library import write_wav
+
+        path = Path(tempfile.gettempdir()) / "shorts_studio_preview.wav"
+        try:
+            write_wav(path, audio, sample_rate)
+        except OSError as exc:
+            self._set_status(f"Ön dinleme dosyası yazılamadı: {exc}")
+            return
+        self._play_file(path)
+
+    def _play_file(self, path: Path) -> None:
+        """Ön dinleme. Qt Multimedia yoksa/ses aygıtı yoksa sessizce atlar.
+
+        Not: QMediaPlayer oluşturmak ses aygıtı yoksa (başsız CI, sanal makine)
+        bloke edebilir; bu yüzden hatalar yutulur ve yalnızca dosya yolu gösterilir.
+        """
+        if not self.settings.get("music_preview_sound", True):
+            self._set_status(f"Ön dinleme dosyası: {path}")
+            return
+        try:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        except ImportError:
+            self._set_status(f"Qt Multimedia yok — dosyayı kendiniz açabilirsiniz: {path}")
+            return
+        if getattr(self, "_player", None) is None:
+            try:
+                self._player = QMediaPlayer(self)
+                self._audio_out = QAudioOutput(self)
+                self._audio_out.setVolume(0.85)
+                self._player.setAudioOutput(self._audio_out)
+            except Exception as exc:  # noqa: BLE001 - ses aygıtı yok (başsız ortam)
+                self._player = None
+                self._audio_out = None
+                self._log(f"Ön dinleme başlatılamadı: {exc}")
+                self._set_status(f"Ön dinleme kullanılamıyor — dosya: {path}")
+                return
+        self._player.stop()
+        self._player.setSource(QUrl.fromLocalFile(str(path)))
+        self._player.play()
+        self._set_status(f"Ön dinleme: {Path(path).name}")
+
+    def _toggle_music_preview(self) -> None:
+        """Üretilmiş/seçilmiş müziği ön dinlet (yoksa üretir)."""
+        track = self._current_track()
+        if track is not None and track.exists:
+            self._play_file(track.path)
+            return
+        music = self._music_spec_values()
+        from ..core.music_builtin import generate_music
+
+        duration = float(self.duration_slider.value())
+        audio, sr = generate_music(music, duration, seed=music.seed)
+        self._play_audio(audio, sr)
+
     def _size_spin(self, value: int, low: int, high: int) -> QSpinBox:
         spin = QSpinBox()
         spin.setRange(low, high)
@@ -732,6 +1174,21 @@ class MainWindow(QMainWindow):
             self.audio_edit.setText(spec.audio.path)
             self.volume_slider.setValue(int(round(spec.audio.volume * 100)))
             self.volume_label.setText(f"{int(round(spec.audio.volume * 100))}%")
+
+            music = spec.music
+            idx = self.music_mode.findData(music.mode)
+            self.music_mode.setCurrentIndex(max(0, idx))
+            idx = self.maqam_combo.findData(music.maqam)
+            self.maqam_combo.setCurrentIndex(max(0, idx))
+            idx = self.base_note_combo.findData(music.base_note)
+            self.base_note_combo.setCurrentIndex(max(0, idx))
+            idx = self.mood_combo.findData(music.mood)
+            self.mood_combo.setCurrentIndex(max(0, idx))
+            self.music_seed.setValue(int(music.seed))
+            self.percussion_check.setChecked(bool(music.percussion))
+            self.music_volume.setValue(int(round(music.volume * 100)))
+            self.music_volume_label.setText(f"{int(round(music.volume * 100))}%")
+            self._on_music_mode_changed()
             self.preview.set_glow_points(spec.background.glow_points)
 
             self._update_mode_visibility()
@@ -782,6 +1239,7 @@ class MainWindow(QMainWindow):
 
         spec.audio.path = self.audio_edit.text().strip()
         spec.audio.volume = self.volume_slider.value() / 100.0
+        self._music_spec_values(spec)
         spec.validate()
         return spec
 
@@ -1124,7 +1582,7 @@ class MainWindow(QMainWindow):
         if not prompt:
             QMessageBox.information(self, "Prompt boş", "Önce bir arka plan prompt'u yazın.")
             return
-        client = CloudflareClient(account, token)
+        client = CloudflareClient(account, token, model=self.settings.get("cloudflare_model", ""))
         self.btn_generate_bg.setEnabled(False)
         self.render_status.setText("Arka plan üretiliyor…")
         self._log("Cloudflare Workers AI: görsel isteniyor…")
@@ -1298,7 +1756,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) == QMessageBox.Yes:
                 self._open_settings()
             return
-        client = GeminiClient(key)
+        client = GeminiClient(key, preferred_model=self.settings.get("gemini_model", ""))
         title = self.title_edit.text().strip() or "İnşirah Suresi"
         subtitle = self.subtitle_edit.text().strip()
         topic = self.meta_desc.toPlainText().strip()[:300]
@@ -1327,7 +1785,7 @@ class MainWindow(QMainWindow):
         if not key:
             self._open_settings()
             return
-        client = GeminiClient(key)
+        client = GeminiClient(key, preferred_model=self.settings.get("gemini_model", ""))
         base = self.prompt_edit.toPlainText().strip()
         self.btn_bg_variants.setEnabled(False)
         self._set_status("Prompt varyasyonları isteniyor…")

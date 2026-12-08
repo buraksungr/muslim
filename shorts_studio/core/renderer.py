@@ -68,7 +68,8 @@ def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
             except (OSError, ValueError):
                 pass
         client = CloudflareClient(settings.get("cloudflare_account_id", ""),
-                                  settings.get("cloudflare_api_token", ""))
+                                  settings.get("cloudflare_api_token", ""),
+                                  model=settings.get("cloudflare_model", ""))
         if not client.configured():
             return _procedural(spec, width, height,
                                "Cloudflare API anahtarları girilmemiş; prosedürel arka plana geçildi.")
@@ -100,6 +101,96 @@ def _procedural(spec: BackgroundSpec, width: int, height: int, warning: str) -> 
     img, pts = procedural.render(spec.procedural_preset, width, height, seed=spec.seed or 94)
     glow = spec.glow_points or pts
     return PreparedBackground(img, list(glow), "procedural", warning)
+
+
+# --------------------------------------------------------------------------- #
+def resolve_music(spec, ctx: JobContext, cache_dir: Path | None = None) -> tuple[str, str]:
+    """Müzik ayarını FFmpeg'e verilecek hazır WAV dosyasına çevirir.
+
+    Dönüş: ``(dosya yolu, kullanılan kaynağın açıklaması)``. Müzik yoksa
+    ``("", "")``. Hata olursa **yerleşik üreticiye düşer** (internetsiz,
+    telifsiz) ve durumu loglar — video sessiz de kalmaz.
+
+    Fade ve süreye uydurma burada (Python'da, deterministik) yapılır; FFmpeg
+    yalnızca ses seviyesini uygular ve AAC 192k/48 kHz'e kodlar.
+    """
+    from .music_audio import prepare_file
+    from .music_library import music_dir, save_ai_audio, save_generated
+
+    music = getattr(spec, "music", None)
+    if music is None or not music.has_music:
+        return "", ""
+    duration = float(spec.duration)
+    out_dir = cache_dir or music_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Aynı spec → aynı dosya adı (yeniden kullanım)
+    name = (f"render-{music.mode}-{getattr(spec, 'id', 'x')[:8]}-{duration:.0f}s-"
+            f"{music.seed if music.mode == 'builtin' else abs(hash(music.path)) % 10000}.wav")
+    target = out_dir / name
+
+    try:
+        if music.mode == "library":
+            if not music.path:
+                raise FileNotFoundError("Müzik dosyası seçilmemiş.")
+            prepare_file(music.path, duration, target, fade_in=music.fade_in,
+                         fade_out=music.fade_out, loop=music.loop)
+            return str(target), music.describe()
+
+        if music.mode == "ai":
+            from ..services import lyria
+
+            settings = {}
+            try:
+                from ..config import load_settings
+
+                settings = load_settings()
+            except Exception:  # noqa: BLE001
+                pass
+            key = settings.get("gemini_api_key", "")
+            try:
+                ctx.progress(3.0, "Müzik üretiliyor (Lyria, deneysel)…", force=True)
+                result = lyria.generate(music.prompt_text if hasattr(music, "prompt_text") else
+                                        lyria.DEFAULT_PROMPTS[0],
+                                        duration, api_key=key,
+                                        bpm=music_bpm(music))
+                from .music_builtin import apply_reverb, normalize
+
+                audio = normalize(apply_reverb(result.audio, result.sample_rate, mix=0.25))
+                save_ai_audio(audio, result.sample_rate, prompt=result.prompt, duration=duration)
+                prepare_file(_write_temp_wav(audio, result.sample_rate, target),
+                             duration, target, fade_in=music.fade_in,
+                             fade_out=music.fade_out, loop=False)
+                return str(target), "Lyria RealTime (yapay zekâ, deneysel)"
+            except Exception as exc:  # noqa: BLE001 - her hata yerleşik üreticiye düşer
+                ctx.log(f"Lyria kullanılamadı ({type(exc).__name__}: {exc}). "
+                        "Yerleşik üreticiye geçildi.")
+                music.mode = "builtin"
+
+        # --- yerleşik üretim (varsayılan ve yedek) ---
+        from .music_builtin import generate_music
+
+        ctx.progress(3.0, "Müzik üretiliyor (yerleşik, telifsiz)…", force=True)
+        audio, sr = generate_music(music, duration, seed=music.seed)
+        save_generated(audio, sr, spec=music)
+        _write_temp_wav(audio, sr, target)
+        return str(target), music.describe()
+    except Exception as exc:  # noqa: BLE001 - müzik yüzünden render düşmesin
+        ctx.log(f"Müzik hazırlanamadı: {type(exc).__name__}: {exc}. Video sessiz üretilecek.")
+        return "", ""
+
+
+def music_bpm(music) -> int:
+    from .music_model import mood_of
+
+    return int(mood_of(music).get("bpm", 52))
+
+
+def _write_temp_wav(audio, sample_rate: int, target: Path) -> str:
+    """Üretilen diziyi FFmpeg girişi olarak WAV'a yazar."""
+    from .music_library import write_wav
+
+    write_wav(target, audio, sample_rate)
+    return str(target)
 
 
 # --------------------------------------------------------------------------- #
@@ -148,6 +239,13 @@ def render_video(
         ctx.log(bg.warning)
     ctx.progress(4.0, "Arka plan hazır", force=True)
 
+    # ------------------------------------------------------------ 1b) müzik
+    music_path, music_source = resolve_music(spec, ctx)
+    if music_source:
+        ctx.log(f"Müzik: {music_source}")
+    elif getattr(spec, "music", None) is not None and spec.music.has_music:
+        warnings.append("Müzik hazırlanamadı; video sessiz üretiliyor.")
+
     # ------------------------------------------------- 2) statik katmanlar
     ctx.progress(5.0, "Katmanlar hazırlanıyor…", force=True)
     motion = spec.motion
@@ -178,6 +276,8 @@ def render_video(
         audio_fade_in=spec.audio.fade_in if spec.audio else 1.0,
         audio_fade_out=spec.audio.fade_out if spec.audio else 1.0,
         audio_loop=spec.audio.loop if spec.audio else True,
+        music_path=music_path,
+        music_volume=getattr(spec, "music", None).volume if getattr(spec, "music", None) else 0.0,
     )
     writer = VideoWriter(video_path, options)
     if not spec.text.lines() and not spec.text.title.strip():
@@ -239,6 +339,9 @@ def render_video(
     sidecar: Path | None = None
     if write_sidecar:
         text = spec.overlay.as_text(fallback_title=spec.text.title)
+        music_line = f"Müzik: {spec.music.describe()}" if getattr(spec, "music", None) else ""
+        if music_line:
+            text = text.rstrip() + "\n\n" + music_line + "\n"
         if text.strip():
             sidecar = out_dir / f"{stem}.txt"
             try:

@@ -21,6 +21,13 @@ import requests
 from ..core.runner import CancelledError, JobContext
 
 MODEL_FLUX = "@cf/black-forest-labs/flux-1-schnell"
+#: Ayarlar'da önerilen diğer ücretsiz görsel modelleri (kullanıcı serbestçe değiştirebilir)
+SUGGESTED_IMAGE_MODELS = [
+    "@cf/black-forest-labs/flux-1-schnell",
+    "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    "@cf/bytedance/stable-diffusion-xl-lightning",
+    "@cf/lykon/dreamshaper-8-lcm",
+]
 API_BASE = "https://api.cloudflare.com/client/v4"
 
 # FLUX schnell 1024x1024, 768x1344, 896x1152 vb. ebatları destekler.
@@ -55,17 +62,20 @@ class GeneratedImage:
 class CloudflareClient:
     """Workers AI üzerinden metinden görsel üretir."""
 
-    def __init__(self, account_id: str, api_token: str, session: requests.Session | None = None):
+    def __init__(self, account_id: str, api_token: str, session: requests.Session | None = None,
+                 model: str = MODEL_FLUX):
         self.account_id = (account_id or "").strip()
         self.api_token = (api_token or "").strip()
+        #: Model adı Ayarlar'dan değiştirilebilir (Cloudflare modelleri kaldırılabilir)
+        self.model = (model or MODEL_FLUX).strip()
         self.session = session or requests.Session()
         self.session.headers.update({"User-Agent": "ShortsStudio/1.0"})
 
     def configured(self) -> bool:
         return bool(self.account_id and self.api_token)
 
-    def _url(self, model: str = MODEL_FLUX) -> str:
-        return f"{API_BASE}/accounts/{self.account_id}/ai/run/{model}"
+    def _url(self, model: str | None = None) -> str:
+        return f"{API_BASE}/accounts/{self.account_id}/ai/run/{model or self.model}"
 
     def generate(self, prompt: str, steps: int = 4, ctx: JobContext | None = None,
                  timeout: float = 90.0, retries: int = 1) -> GeneratedImage:
@@ -164,8 +174,20 @@ class CloudflareClient:
             return "Cloudflare: API token geçersiz (401). Ayarları kontrol edin."
         if resp.status_code == 403:
             return "Cloudflare: bu hesap/model için izin yok (403)."
+        if resp.status_code == 404:
+            return (
+                "Cloudflare: model bulunamadı (404). Model adı değişmiş veya bu hesapta "
+                "erişilemiyor olabilir — Ayarlar → Cloudflare → “Görsel modeli” alanını "
+                "kontrol edin (ör. @cf/black-forest-labs/flux-1-schnell)."
+            )
         if resp.status_code == 429:
-            return "Cloudflare: istek sınırı / ücretsiz kota aşıldı (429). Biraz sonra deneyin."
+            return ("Cloudflare: ücretsiz kota / istek sınırı doldu (429). "
+                    "Ücretsiz katman günlük sınırlıdır; yarın veya bir süre sonra deneyin. "
+                    "Bu sırada prosedürel arka plan kullanılabilir.")
+        if resp.status_code >= 500:
+            return (f"Cloudflare sunucu hatası (HTTP {resp.status_code}). Model "
+                    f"“{MODEL_FLUX}” geçici olarak yanıt vermiyor olabilir; birkaç dakika "
+                    "sonra tekrar deneyin.")
         return f"Cloudflare hatası (HTTP {resp.status_code})."
 
 

@@ -2,6 +2,7 @@
 /userdata/
 /output/
 /backgrounds/
+/music/          # kullanıcı/üretilmiş müzik dosyaları (paketlenmez)
 /demo_output/
 *.part
 /smoke.log

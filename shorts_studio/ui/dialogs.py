@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, APP_VERSION
 from ..config import config_path, save_settings
+from ..services.cloudflare import MODEL_FLUX, SUGGESTED_IMAGE_MODELS
 from ..services.quran import TURKISH_EDITIONS, Surah, fetch_surah
 from .workers import FunctionWorker
 
@@ -50,11 +51,25 @@ class SettingsDialog(QDialog):
         token_layout.addWidget(self.api_token, 1)
         token_layout.addWidget(show_token)
         cf_form.addRow("API token:", token_row)
+        self.cf_model = QComboBox()
+        self.cf_model.setEditable(True)          # serbest yazılabilir: yeni modeller eklenebilir
+        for name in SUGGESTED_IMAGE_MODELS:
+            self.cf_model.addItem(name)
+        saved_cf_model = (self.settings.get("cloudflare_model") or MODEL_FLUX).strip()
+        idx = self.cf_model.findText(saved_cf_model)
+        if idx >= 0:
+            self.cf_model.setCurrentIndex(idx)
+        else:
+            self.cf_model.setEditText(saved_cf_model)
+        self.cf_model.setToolTip(
+            "Workers AI görsel modeli. Model kaldırılırsa buradan değiştirin "
+            "(Cloudflare panosundaki model kimliğini yazabilirsiniz).")
+        cf_form.addRow("Görsel modeli:", self.cf_model)
         cf_help = QLabel(
             'Anahtar yok: <a href="https://dash.cloudflare.com/profile/api-tokens">'
             "dash.cloudflare.com → My Profile → API Tokens</a> → "
             "“Create Token” → <b>Workers AI</b> şablonu. Hesap kimliği sağ panelde görünür.<br>"
-            "Model: <code>@cf/black-forest-labs/flux-1-schnell</code> · anahtar kodda saklanmaz."
+            "Anahtar kodda saklanmaz; model adı burada değiştirilebilir."
         )
         cf_help.setWordWrap(True)
         cf_help.setOpenExternalLinks(True)
@@ -83,6 +98,30 @@ class SettingsDialog(QDialog):
         gem_test.clicked.connect(self._test_gemini)
         gem_row.addWidget(gem_test, 1)
         gem_form.addRow(self._wrap(gem_row))
+
+        # --- Model: API'den seçilir; koda sabitlenmez ---
+        self.gemini_model_manual = QCheckBox("Modeli elle değiştir")
+        self.gemini_model_manual.toggled.connect(self._on_model_manual_toggled)
+        self.gemini_model_readonly = QLineEdit()
+        self.gemini_model_readonly.setReadOnly(True)
+        self.gemini_model_readonly.setPlaceholderText(
+            "Bağlantı test edilince modeller listelenip otomatik seçilir")
+        self.gemini_model_readonly.setText(self.settings.get("gemini_model", "") or "otomatik")
+        self.gemini_model_combo = QComboBox()
+        self.gemini_model_combo.setEditable(True)
+        self.gemini_model_combo.setEnabled(False)
+        self.gemini_model_combo.setToolTip(
+            "API'den gelen generateContent destekli modeller. Boş bırakılırsa otomatik seçilir.")
+        model_row = QHBoxLayout()
+        model_row.addWidget(self.gemini_model_readonly, 1)
+        model_row.addWidget(self.gemini_model_manual)
+        gem_form.addRow("Seçili model:", self._wrap(model_row))
+        combo_row = QHBoxLayout()
+        combo_row.addWidget(self.gemini_model_combo, 1)
+        refresh_models = QPushButton("Modelleri getir")
+        refresh_models.clicked.connect(self._refresh_gemini_models)
+        combo_row.addWidget(refresh_models)
+        gem_form.addRow("Model listesi:", self._wrap(combo_row))
         gem_help = QLabel(
             'Anahtar: <a href="https://aistudio.google.com/app/apikey">aistudio.google.com/app/apikey</a> '
             "(ücretsiz).<br><b>Kutsal metin üretmek için kullanılmaz</b>; ayetler yalnızca "
@@ -199,6 +238,75 @@ class SettingsDialog(QDialog):
         self._workers.append(worker)
         worker.start()
 
+    # ------------------------------------------------------------------ #
+    def _save_gemini_model(self) -> str:
+        """Kaydedilecek model: elle seçim → otomatikse testte bulunan → yoksa ''."""
+        manual = self._chosen_gemini_model()
+        if manual:
+            return manual
+        shown = self.gemini_model_readonly.text().strip()
+        return "" if shown in ("", "otomatik") else shown
+
+    def _chosen_gemini_model(self) -> str:
+        """Kullanıcının elle seçtiği model; boşsa '' (= otomatik)."""
+        if not self.gemini_model_manual.isChecked():
+            return ""
+        text = self.gemini_model_combo.currentText().strip()
+        return "" if text in ("", "otomatik") else text
+
+    def _on_model_manual_toggled(self, on: bool) -> None:
+        self.gemini_model_combo.setEnabled(on)
+        self.gemini_model_readonly.setEnabled(not on)
+        if on and self.gemini_model_combo.count() == 0:
+            # liste henüz yok: bilinen seçim/elle aday
+            current = self.settings.get("gemini_model", "")
+            if current:
+                self.gemini_model_combo.addItem(current)
+            self.gemini_model_combo.setEditText(current or "")
+
+    def _fill_model_combo(self, names: list[str], selected: str = "") -> None:
+        self.gemini_model_combo.clear()
+        self.gemini_model_combo.addItem("otomatik")
+        if selected and selected not in names:
+            self.gemini_model_combo.addItem(selected)
+        for name in names:
+            self.gemini_model_combo.addItem(name)
+        target = selected or "otomatik"
+        idx = self.gemini_model_combo.findText(target)
+        self.gemini_model_combo.setCurrentIndex(max(0, idx))
+
+    def _refresh_gemini_models(self) -> None:
+        """Anahtarla modeller listesini getirir (generateContent destekleyenler)."""
+        key = self.gemini_key.text().strip()
+        if not key:
+            self._set_status(self.gem_status, "Önce Gemini anahtarını girin.", error=True)
+            return
+        from ..services.gemini import GeminiClient
+
+        client = GeminiClient(key, preferred_model=self._chosen_gemini_model())
+        self._set_status(self.gem_status, "Modeller listeleniyor…")
+
+        def job(ctx):
+            client.resolve_model()
+            return client
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(self._on_models_listed)
+        worker.failed.connect(
+            lambda msg: self._set_status(self.gem_status, msg.splitlines()[0], error=True))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_models_listed(self, client) -> None:
+        choices = client.model_choices()
+        self._fill_model_combo(choices, self._chosen_gemini_model())
+        if not self.gemini_model_manual.isChecked():
+            self.gemini_model_readonly.setText(client.model)
+        self._set_status(
+            self.gem_status,
+            f"{len(choices)} model bulundu · seçili: {client.model}"
+            + (" · " + " ".join(client.notices) if client.notices else ""))
+
     def _test_gemini(self) -> None:
         key = self.gemini_key.text().strip()
         if not key:
@@ -206,18 +314,34 @@ class SettingsDialog(QDialog):
             return
         from ..services.gemini import GeminiClient
 
-        client = GeminiClient(key)
-        self._set_status(self.gem_status, "Test ediliyor…")
-        worker = FunctionWorker(
-            lambda ctx: client.suggest_metadata("İnşirah Suresi", "(94. Sure)", "sabır ve kolaylık"),
-            parent=self,
-        )
-        worker.finished_ok.connect(
-            lambda s: self._set_status(self.gem_status, f"Başarılı ✓ ({client.model}) — örnek başlık: {s.title[:48]}"))
-        worker.failed.connect(
-            lambda msg: self._set_status(self.gem_status, msg.splitlines()[0], error=True))
+        client = GeminiClient(key, preferred_model=self._chosen_gemini_model())
+        self._set_status(self.gem_status, "Test ediliyor (model listesi alınıyor)…")
+
+        def job(ctx):
+            used_model, notices = client.test_connection()
+            suggestion = client.suggest_metadata(
+                "İnşirah Suresi", "(94. Sure)", "sabır ve kolaylık")
+            return used_model, notices, suggestion, client.model_choices()
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(self._on_gemini_test_ok)
+        worker.failed.connect(self._on_gemini_test_failed)
         self._workers.append(worker)
         worker.start()
+
+    def _on_gemini_test_ok(self, result) -> None:
+        used_model, notices, suggestion, choices = result
+        self._fill_model_combo(choices or [], used_model)
+        self.gemini_model_readonly.setText(used_model)
+        message = f"Başarılı ✓ — kullanılan model: {used_model} · örnek başlık: {suggestion.title[:40]}"
+        if notices:
+            message += " — " + " ".join(notices)
+        self._set_status(self.gem_status, message)
+
+    def _on_gemini_test_failed(self, message: str) -> None:
+        first = message.splitlines()[0]
+        # Kota (429) ve model hatası için ayrıntılı Türkçe mesaj zaten servis katmanında
+        self._set_status(self.gem_status, first, error=True)
 
     @staticmethod
     def _set_status(label: QLabel, text: str, error: bool = False) -> None:
@@ -230,7 +354,9 @@ class SettingsDialog(QDialog):
         self.settings.update({
             "cloudflare_account_id": self.account_id.text().strip(),
             "cloudflare_api_token": self.api_token.text().strip(),
+            "cloudflare_model": self.cf_model.currentText().strip(),
             "gemini_api_key": self.gemini_key.text().strip(),
+            "gemini_model": self._save_gemini_model(),
             "output_dir": self.output_dir.text().strip(),
             "crf": int(self.crf.value()),
             "encoder_preset": self.encoder_preset.currentData(),

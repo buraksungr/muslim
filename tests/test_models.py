@@ -62,7 +62,9 @@ def test_roundtrip_project() -> None:
         path = project.save(Path(tmp) / "proje")
         assert path.suffix == ".json"
         data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["schema"] == 1
+        # v1.0.3: şema 2 — VideoSpec'e "music" alanı eklendi
+        assert data["schema"] == 2
+        assert data["items"][0]["music"]["mode"] == "builtin"
         loaded = Project.load(path)
         assert len(loaded.items) == 2
         assert loaded.items[1].text.title == "Duhâ Suresi"

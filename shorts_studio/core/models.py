@@ -11,9 +11,19 @@ import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-SCHEMA_VERSION = 1
+if TYPE_CHECKING:                      # yalnızca tür denetimi için
+    from .music_model import MusicSpec
+
+SCHEMA_VERSION = 2
+
+
+def _music_spec_class():
+    """``MusicSpec`` sınıfını tembel yükler (import döngüsü olmadan)."""
+    from .music_model import MusicSpec
+
+    return MusicSpec
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -226,6 +236,10 @@ class AudioSpec:
         self.fade_out = _clamp(self.fade_out, 0.0, 5.0)
 
 
+# Not: MusicSpec ``core/music_model.py`` içinde tanımlıdır (makam/perde bilgisiyle
+# birlikte). VideoSpec'e alan olarak eklenir; JSON'da "music" anahtarı olur.
+
+
 @dataclass
 class OverlaySpec:
     """Videonun yanına yazılacak .txt içeriği (YouTube başlık/açıklama)."""
@@ -270,6 +284,8 @@ class VideoSpec:
     motion: MotionSpec = field(default_factory=MotionSpec)
     text: TextSpec = field(default_factory=TextSpec)
     audio: AudioSpec = field(default_factory=AudioSpec)
+    #: Arka plan müziği (yerleşik üretim / Lyria / kütüphane / yok)
+    music: MusicSpec = field(default_factory=lambda: _music_spec_class()())
     overlay: OverlaySpec = field(default_factory=OverlaySpec)
     output_name: str = ""
 
@@ -280,6 +296,7 @@ class VideoSpec:
         self.motion.validate()
         self.text.validate()
         self.audio.validate()
+        self.music.validate()
         self.overlay.validate()
         if not self.name.strip():
             self.name = self.text.title.strip() or "Video"
