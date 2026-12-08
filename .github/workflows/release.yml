@@ -60,7 +60,17 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -m pytest -m "not slow" -q
+          # -rA: her testin sonucu log'a yazılsın (CI'da hata ayıklama için)
+          python -m pytest -m "not slow" -rA -q 2>&1 | Tee-Object -FilePath pytest.log
+
+      - name: Test günlüğünü yükle (hata ayıklama)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-log
+          path: pytest.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Paketle (build_windows.bat / shorts_studio.spec)
         shell: cmd
