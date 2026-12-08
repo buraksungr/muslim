@@ -296,13 +296,28 @@ jobs:
 
             1080×1920 / 30 FPS YouTube Shorts üretici. Tamamen **ücretsiz** araçlarla çalışır.
 
+            ### Bu sürümde yeni
+            * **Muslim Studio** adı (eski “Shorts Studio” ayarlarınız ve API anahtarlarınız
+              ilk açılışta otomatik taşınır).
+            * Yeni arayüz: çerçevesiz pencere, solda trafik ışıkları, gömülü Inter,
+              tek altın vurgu; soldaki kenar çubuğu + ortada telefon çerçevesi.
+            * **Yazıyı önizlemede sürükleyin** — merkez/kenar kılavuzlarına yapışır,
+              çıktı birebir aynıdır.
+            * **Fener noktaları otomatik** bulunur (elle işaretleme yok).
+            * **Otomatik taslaklar** (başlık, küçük resim, tarih, “✓ Tamamlandı”).
+            * **Şablonlar** (`.mstemplate`): görünümü taşı, metin değişmez.
+            * **Ön dinleme düzeltildi** (Qt Multimedia pakete geri geldi) + nedeni gösteren hatalar.
+            * Tek **Render** düğmesi + iptal + “Klasörde göster” (kuyruk kaldırıldı).
+            * Gemini 429'da `limit: 0` ile gerçek kota ayrılır, model otomatik değişir.
+            * Müzik: ney/drone katmanları, cümle nefesleri, vibrato, beşli kayması.
+
             ### Kurulum
             1. Aşağıdaki **MuslimStudio-Setup-${{ steps.ver.outputs.version }}.exe** dosyasını indirin.
             2. Çalıştırın (yönetici izni gerekmez).
             3. Kurulum bitince **"Muslim Studio'yu başlat"** işaretli gelir; kurulum hemen açılır.
 
             Python kurmanız gerekmez; FFmpeg ve fontlar pakete dahildir.
-            Ayarlar `%APPDATA%\MuslimStudio`, günlükler `%LOCALAPPDATA%\MuslimStudio\logs` altında tutulur.
+            Ayarlar, taslaklar ve günlükler `%APPDATA%\MuslimStudio` altında tutulur.
 
             > SmartScreen "bilinmeyen yayımcı" uyarısı verirse: **Ek bilgi → Yine de çalıştır**
             > (kurulum imzasız açık kaynak derlemesidir).
