@@ -31,14 +31,14 @@ function Emit-Error([string]$title, [string]$message) {
     Write-Host "::error title=$title::$flat"
 }
 
-function Resolve-LogFile([string]$dir) {
-    if ($dir -and (Test-Path (Join-Path $dir "app.log"))) { return (Join-Path $dir "app.log") }
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA "ShortsStudio\logs\app.log"),
-        (Join-Path $env:APPDATA "ShortsStudio\logs\app.log")
-    )
-    foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
-    return $null
+function Get-CandidateLogDirs([string]$dir) {
+    # Uygulama günlüğü şu sırayla yazar: SETUP_LOG_DIR → %LOCALAPPDATA%\ShortsStudio\logs
+    $list = @()
+    if ($dir) { $list += $dir }
+    if ($env:SETUP_LOG_DIR) { $list += $env:SETUP_LOG_DIR }
+    if ($env:LOCALAPPDATA) { $list += (Join-Path $env:LOCALAPPDATA "ShortsStudio\logs") }
+    if ($env:APPDATA) { $list += (Join-Path $env:APPDATA "ShortsStudio\logs") }
+    return $list
 }
 
 $exePath = (Resolve-Path $Exe).Path
@@ -49,15 +49,20 @@ if (-not (Test-Path $exePath)) {
     exit 1
 }
 
-if ($LogDir) {
-    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-    $env:SETUP_LOG_DIR = $LogDir
-    Write-Host "LogDir: $LogDir"
-} else {
-    $LogDir = Join-Path $env:LOCALAPPDATA "ShortsStudio\logs"
-    # Eski günlükleri temizle ki bu çalıştırmaya ait izler karışmasın
-    if (Test-Path $LogDir) {
-        Get-ChildItem $LogDir -Filter "app.log*" -ErrorAction SilentlyContinue |
+# Günlük klasörü: -LogDir verilmediyse uygulamanın kullanacağı yeri seç.
+# (Workflow SETUP_LOG_DIR tanımlar; uygulama onu %LOCALAPPDATA%'ya tercih eder.)
+if (-not $LogDir) {
+    if ($env:SETUP_LOG_DIR) { $LogDir = $env:SETUP_LOG_DIR }
+    else { $LogDir = Join-Path $env:LOCALAPPDATA "ShortsStudio\logs" }
+}
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$env:SETUP_LOG_DIR = $LogDir
+Write-Host "LogDir: $LogDir"
+
+# Eski günlükleri temizle ki bu çalıştırmaya ait izler karışmasın
+foreach ($d in (Get-CandidateLogDirs $LogDir)) {
+    if (Test-Path $d) {
+        Get-ChildItem $d -Filter "app.log*" -ErrorAction SilentlyContinue |
             Remove-Item -Force -ErrorAction SilentlyContinue
     }
 }
@@ -93,8 +98,21 @@ if (Test-Path $logFile) {
     if ($logText -match "sys\.stderr is None") { $problems += "stderr None hatasi" }
     if ($logText -notmatch "ana pencere a") { $problems += "gunlukte 'ana pencere acildi' yok" }
 } else {
-    $problems += "gunluk dosyasi olusmadi: $logFile"
-    $problems += "LOCALAPPDATA=$($env:LOCALAPPDATA) SETUP_LOG_DIR=$($env:SETUP_LOG_DIR)"
+    # Beklenen yer dışına yazılmış olabilir: bilinen konumlara da bak
+    foreach ($d in (Get-CandidateLogDirs $LogDir)) {
+        $candidate = Join-Path $d "app.log"
+        if (Test-Path $candidate) { $logFile = $candidate; break }
+    }
+    if (Test-Path $logFile) {
+        $logText = Get-Content $logFile -Raw -Encoding utf8
+        Write-Host "Gunluk bulundu (alternatif konum): $logFile"
+        Get-Content $logFile -Encoding utf8 -Tail 30 | ForEach-Object { Write-Host $_ }
+        if ($logText -match "(?i)Traceback") { $problems += "gunlukte Traceback var" }
+        if ($logText -notmatch "ana pencere a") { $problems += "gunlukte 'ana pencere acildi' yok" }
+    } else {
+        $problems += "gunluk dosyasi olusmadi: $logFile"
+        $problems += "SETUP_LOG_DIR=$($env:SETUP_LOG_DIR) LOCALAPPDATA=$($env:LOCALAPPDATA)"
+    }
 }
 
 # 5) Kapat
