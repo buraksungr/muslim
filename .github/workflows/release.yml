@@ -269,6 +269,11 @@ jobs:
           # çağrısının core/subproc.py üzerinden geçtiğini ve
           # CREATE_NO_WINDOW + SW_HIDE uygulandığını doğruluyor.
           $consoleCode = $LASTEXITCODE
+          # ÖNEMLİ: GitHub Actions, pwsh adımının sonuna ``exit $LASTEXITCODE``
+          # ekler. Bu adım bilgilendirici olduğu için kodu **sıfırlamalıyız**;
+          # aksi hâlde üstteki başarısız çağrı adımı 1 ile bitirir (v1.2.1'de
+          # bu yüzden 3. kez kırmızı oldu).
+          $LASTEXITCODE = 0
           if ($consoleCode -eq 0) {
             Write-Host "KONSOL PENCERESI KONTROLU GECTI."
           } else {
