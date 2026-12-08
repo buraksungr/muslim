@@ -55,6 +55,30 @@ class GeminiError(RuntimeError):
         self.model = model
 
 
+class GeminiQuotaError(GeminiError):
+    """429 / RESOURCE_EXHAUSTED.
+
+    İki farklı durum var ve kullanıcıya **ayrı** anlatılmalı:
+
+    * ``zero_limit``: sağlayıcı bu modeli anahtar için hiç açmamış
+      (``GenerateRequestsPerDayPerProjectPerModel-FreeTier`` → ``limit: 0``).
+      Beklemek işe yaramaz → **otomatik olarak başka modele geçilir**.
+    * ``rate`` / ``daily``: gerçek kota/istek sınırı; beklemek gerekir.
+    """
+
+    def __init__(self, message: str, *, model: str = "", kind: str = "quota",
+                 zero_limit: bool = False, retry_after: float = 0.0,
+                 limit: int | None = None, failed_models: list[str] | None = None,
+                 quota_kind: str = "quota"):
+        super().__init__(message, kind="quota", model=model)
+        #: ``zero_limit`` | ``daily`` | ``rate`` | ``unknown`` (429 sınıflandırması)
+        self.quota_kind = quota_kind if kind == "quota" else kind
+        self.zero_limit = zero_limit
+        self.retry_after = retry_after
+        self.limit = limit
+        self.failed_models = failed_models or []
+
+
 @dataclass
 class MetadataSuggestion:
     title: str = ""
@@ -218,7 +242,11 @@ class GeminiClient:
                     "Gemini: bu anahtarın erişimi yok ya da Generative Language API "
                     "projede etkin değil (403).", kind="auth")
             if resp.status_code == 429:
-                raise GeminiError(quota_message(), kind="quota")
+                kind, limit, retry, detail = classify_quota(_response_payload(resp))
+                raise GeminiQuotaError(
+                    quota_message(kind, limit=limit, retry_after=retry, detail=detail),
+                    quota_kind=kind, zero_limit=(kind == "zero_limit"),
+                    retry_after=retry, limit=limit)
             if resp.status_code >= 400:
                 raise GeminiError(f"Gemini model listesi alınamadı (HTTP {resp.status_code}).")
             try:
@@ -305,6 +333,7 @@ class GeminiClient:
             rotated.append(LAST_RESORT_MODEL)
 
         last_error = "Gemini yanıt vermedi."
+        failed: list[str] = []
         for model in rotated:
             try:
                 resp = self._post_generate(model, body, timeout)
@@ -341,11 +370,31 @@ class GeminiClient:
                     pass
                 continue
             if resp.status_code == 429:
-                raise GeminiError(quota_message(), kind="quota", model=model)
+                kind, limit, retry, detail = classify_quota(_response_payload(resp))
+                failed.append(model)
+                if kind == "zero_limit":
+                    # Bu model anahtara kapalı: beklemek anlamsız → sıradaki model
+                    self.notices.append(
+                        f"“{model}” ücretsiz anahtarınızda kullanılamıyor (limit 0); "
+                        "sıradaki model denenecek.")
+                    last_error = quota_message(kind, model=model, limit=limit, detail=detail)
+                    continue
+                raise GeminiQuotaError(
+                    quota_message(kind, model=model, limit=limit, retry_after=retry,
+                                  detail=detail, tried=failed),
+                    model=model, quota_kind=kind, zero_limit=False, retry_after=retry,
+                    limit=limit, failed_models=failed)
             if resp.status_code >= 500:
                 last_error = f"Gemini sunucu hatası (HTTP {resp.status_code})."
                 continue
             last_error = f"Gemini hatası (HTTP {resp.status_code})."
+        if failed:
+            # Tüm adaylar 429 (limit 0) verdi: son çare yerine açıklayıcı hata
+            all_zero = len(failed) == len(rotated)
+            raise GeminiQuotaError(
+                quota_message("zero_limit" if all_zero else "unknown", tried=failed),
+                zero_limit=all_zero, failed_models=failed,
+                quota_kind="zero_limit" if all_zero else "unknown")
         raise GeminiError(last_error, kind="model" if "bulunamadı" in last_error else "other")
 
     # ------------------------------------------------------------------ #
@@ -403,13 +452,110 @@ class GeminiClient:
 
 
 # --------------------------------------------------------------------------- #
-def quota_message() -> str:
-    """429 için anlaşılır Türkçe mesaj."""
-    return (
-        "Gemini ücretsiz günlük kota doldu (429). Ücretsiz katman günde sınırlı sayıda "
-        "istek verir; yarın tekrar deneyin ya da bir süre sonra yeniden deneyin. "
-        "Anahtar geçerli — bu bir ücret/kredi hatası değil."
-    )
+#: 429 gövdesindeki alan adları (Google biçimi; savunmacı ayrıştırma)
+_QUOTA_ID_KEYS = ("quotaId", "quotaMetric")
+_LIMIT_KEYS = ("quotaValue", "limit")
+
+
+def classify_quota(payload: object) -> tuple[str, int | None, float, str]:
+    """429 gövdesini yorumlar → (tür, limit, retry_after, ayrıntı).
+
+    Google 429 gövdesi tipik olarak::
+
+        {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                   "details": [{"@type": "…QuotaFailure",
+                                "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                                                "quotaValue": "0"}]},
+                               {"@type": "…RetryInfo", "retryDelay": "23s"}]}}
+
+    Türler: ``zero_limit`` (model bu anahtara kapalı), ``daily`` (günlük),
+    ``rate`` (dakika/saniye), ``unknown``.
+    """
+    limit: int | None = None
+    retry_after = 0.0
+    quota_id = ""
+    text_hint = ""
+    status_text = ""
+
+    def _walk(node) -> None:
+        nonlocal limit, retry_after, quota_id, text_hint, status_text
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in _QUOTA_ID_KEYS and isinstance(value, str) and not quota_id:
+                    quota_id = value
+                elif key in _LIMIT_KEYS and limit is None:
+                    try:
+                        limit = int(float(value))
+                    except (TypeError, ValueError):
+                        pass
+                elif key == "retryDelay" and isinstance(value, str):
+                    match = re.match(r"\s*(\d+(?:\.\d+)?)\s*s", value)
+                    if match:
+                        retry_after = float(match.group(1))
+                elif key in ("message", "status", "description") and isinstance(value, str):
+                    if key == "status":
+                        status_text += " " + value
+                    else:
+                        text_hint += " " + value
+                _walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(payload)
+    lowered = f"{quota_id} {text_hint} {status_text}".lower()
+    if limit == 0:
+        return "zero_limit", limit, retry_after, quota_id
+    if "perday" in lowered.replace("_", "") or "daily" in lowered:
+        return "daily", limit, retry_after, quota_id
+    if "perminute" in lowered.replace("_", "") or "persecond" in lowered.replace("_", "") \
+            or "rate" in lowered:
+        return "rate", limit, retry_after, quota_id
+    return "unknown", limit, retry_after, quota_id
+
+
+def _response_payload(resp) -> object:
+    try:
+        return resp.json()
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def quota_message(kind: str = "unknown", *, model: str = "", limit: int | None = None,
+                  retry_after: float = 0.0, detail: str = "",
+                  tried: list[str] | None = None) -> str:
+    """429 için anlaşılır, **kopyalanabilir** Türkçe mesaj."""
+    lines: list[str] = []
+    if kind == "zero_limit":
+        lines.append(
+            "Gemini bu modeli ücretsiz anahtarınız için hiç açmamış (günlük limit = 0). "
+            "Beklemek işe yaramaz; başka bir model denenmeli.")
+    elif kind == "daily":
+        lines.append(
+            "Gemini ücretsiz günlük kota doldu (429). Ücretsiz katman günde sınırlı sayıda "
+            "istek verir; yarın tekrar deneyin.")
+    elif kind == "rate":
+        wait = f" Yaklaşık {retry_after:.0f} sn sonra" if retry_after else " Bir süre sonra"
+        lines.append(f"Gemini istek hızı sınırına takıldı (429).{wait} yeniden deneyin.")
+    else:
+        lines.append(
+            "Gemini isteği kotaya takıldı (429). Ücretsiz katman günde sınırlı sayıda istek "
+            "verir; yarın tekrar deneyin.")
+    lines.append("Anahtar geçerli — bu bir ücret/kredi hatası değil; kart bilgisi gerekmez.")
+    if tried:
+        lines.append("Denenen modeller: " + ", ".join(tried))
+    diagnostics = []
+    if model:
+        diagnostics.append(f"model={model}")
+    if limit is not None:
+        diagnostics.append(f"limit={limit}")
+    if retry_after:
+        diagnostics.append(f"retry_after={retry_after:g}s")
+    if detail:
+        diagnostics.append(f"quotaId={detail}")
+    if diagnostics:
+        lines.append("Ayrıntı: " + " · ".join(diagnostics))
+    return "\n".join(lines)
 
 
 def _extract_text(resp: requests.Response) -> str:

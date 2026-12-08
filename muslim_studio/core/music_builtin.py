@@ -93,9 +93,52 @@ def _note_freq(base_hz: float, cents: float, octave: int = 0) -> float:
 # --------------------------------------------------------------------------- #
 # 1) Drone
 # --------------------------------------------------------------------------- #
+#: Karışım kazançları (test ve dokümantasyon için tek kaynak)
+DRONE_GAIN = 0.30
+NEY_GAIN = 1.60
+PERC_GAIN = 0.55
+
+
+def _fifth_shift_curve(duration: float, n: int, sr: int,
+                       rng: np.random.Generator) -> np.ndarray:
+    """Drone'un beşliye kayıp geri döndüğü yumuşak (0..1) eğri.
+
+    Klasik seyirde karar uzun süre sabit kalır, sonra beşliye (dominant) açılır
+    ve karara döner. Uzun parçalarda bir kez, çok uzun parçalarda iki kez olur.
+    """
+    t = np.arange(n, dtype=np.float32) / sr
+    curve = np.zeros(n, np.float32)
+    if duration < 8.0:
+        return curve
+    count = 1 if duration < 32.0 else 2
+    for step in range(count):
+        centre = duration * (0.34 + 0.55 * (step + rng.uniform(0.0, 0.2)) / max(1, count))
+        length = min(duration * 0.28, rng.uniform(4.0, 7.5))
+        start = max(0.0, centre - length / 2.0)
+        stop = min(duration, start + length)
+        if stop - start < 2.0:
+            continue
+        # raised-cosine giriş/çıkış (tık yok, tempo değişimi duyulmaz)
+        span = stop - start
+        fade = span * 0.3
+        window = np.ones(n, np.float32)
+        window[t < start] = 0.0
+        window[t > stop] = 0.0
+        rising = (t >= start) & (t < start + fade)
+        falling = (t > stop - fade) & (t <= stop)
+        window[rising] = (0.5 - 0.5 * np.cos(np.pi * (t[rising] - start) / fade))
+        window[falling] = (0.5 - 0.5 * np.cos(np.pi * (stop - t[falling]) / fade))
+        curve = np.maximum(curve, window)
+    return curve
+
+
 def render_drone(spec: MusicSpec, duration: float, rng: np.random.Generator,
                  sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Karar + beşli; yavaş nefes alan, detune'lu harmonik pad (stereo)."""
+    """Karar + beşli; yavaş nefes alan, detune'lu harmonik pad (stereo).
+
+    v1.1.0: pad ara sıra **beşliye kayar** (karar → dominant → karar): tek düze
+    bir org noktası değil, seyir duygusu veren bir yatak.
+    """
     n = int(round(duration * sr))
     t = np.arange(n, dtype=np.float32) / sr
     base = base_frequency(spec)
@@ -103,14 +146,21 @@ def render_drone(spec: MusicSpec, duration: float, rng: np.random.Generator,
     mood = mood_of(spec)
 
     # Karar + beşli (701.9 cent = tam beşli) + oktav
+    # (frekans, kazanç, karar ailesi mi?)
     voices = [
-        (base, 1.00),
-        (base * cents_to_ratio(701.9), 0.55),
-        (base * 2.0, 0.30),
-        (base * cents_to_ratio(maqam.cents[1]), 0.18),   # makamın 2. perdesi (renk)
+        (base, 1.00, True),
+        (base * cents_to_ratio(701.9), 0.55, False),
+        (base * 2.0, 0.30, True),
+        (base * cents_to_ratio(maqam.cents[1]), 0.18, True),  # 2. perde (renk)
     ]
+    shift = _fifth_shift_curve(duration, n, sr, rng)
     out = np.zeros((n, 2), np.float32)
-    for freq, gain in voices:
+    for freq, gain, is_root in voices:
+        # Kayma sırasında karar ailesi geri çekilir, beşli öne çıkar
+        if is_root:
+            weight = (1.0 - 0.72 * shift)
+        else:
+            weight = (1.0 + 1.30 * shift)
         for channel in (0, 1):
             # hafif detune (kanal başına farklı, çok küçük): genişlik ve canlılık
             detune = 1.0 + (channel * 2 - 1) * rng.uniform(0.0006, 0.0018)
@@ -120,7 +170,7 @@ def render_drone(spec: MusicSpec, duration: float, rng: np.random.Generator,
             for h, hg in ((1, 1.0), (2, 0.28), (3, 0.14), (4, 0.07), (5, 0.035)):
                 w = 2 * math.pi * freq * h * detune
                 block += (hg * np.sin(w * t + phase_offset * h)).astype(np.float32)
-            out[:, channel] += gain * block
+            out[:, channel] += (gain * weight * block).astype(np.float32)
 
     # Çok yavaş genlik (nefes): 0.06–0.11 Hz, iki farklı hız → çırpınma
     breath1 = 0.82 + 0.18 * np.sin(2 * math.pi * rng.uniform(0.055, 0.085) * t
@@ -234,6 +284,9 @@ def render_ney(spec: MusicSpec, duration: float, rng: np.random.Generator,
             nr = max(1, int(release * sr))
             env[:na] = np.linspace(0.0, 1.0, na) ** 0.7
             env[-nr:] *= np.linspace(1.0, 0.0, nr) ** 0.9
+            # Uzun (kalış) notalar hafif pes/çalgısal sapma: ney'de doğal
+            if note_len >= 1.4:
+                freq *= 1.0 + rng.uniform(-0.004, 0.004)
             # doğal vibrato: 5–6 Hz, süreyle artan derinlik (ney'de tipik)
             vib_rate = rng.uniform(5.0, 6.2)
             vib_depth = np.linspace(3.0, 11.0, i1 - i0)       # cent
@@ -402,7 +455,12 @@ def generate_music(spec: MusicSpec, duration_sec: float, seed: int | None = None
     ney = render_ney(spec, duration, np.random.default_rng(int(seeds[1])), sr)
     perc = render_percussion(spec, duration, np.random.default_rng(int(seeds[2])), sr)
 
-    mix = 0.62 * drone + 0.78 * ney + 0.55 * perc
+    # Seviye dengesi (v1.1.0 hedefi: ney ≈ -14 dB, drone ≈ -22 dB).
+    # Drone kesintisiz, ney ise nefeslerle kesildiği için **tüm parça** RMS'i
+    # tek başına yanıltıcı; cümle (aktif) pencerelerinde ölçüm:
+    #   DRONE_GAIN*drone + NEY_GAIN*ney + PERC_GAIN*perc → ney drone'un
+    #   ~12 dB üstünde, tüm-parça RMS farkı ~9 dB — solo önde, drone yatak.
+    mix = DRONE_GAIN * drone + NEY_GAIN * ney + PERC_GAIN * perc
     mix = apply_reverb(mix, sr, mix=0.32)
     mix = _highpass_fft(mix, sr, 38.0)
     mix = normalize(mix)

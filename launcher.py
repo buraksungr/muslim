@@ -1,7 +1,7 @@
 """PyInstaller giriş noktası (frozen .exe).
 
-``python -m shorts_studio`` paket olarak çalışırken göreli importlar sorunsuzdur;
-ancak PyInstaller betiği **script** olarak çalıştırdığı için ``shorts_studio/__main__.py``
+``python -m muslim_studio`` paket olarak çalışırken göreli importlar sorunsuzdur;
+ancak PyInstaller betiği **script** olarak çalıştırdığı için ``muslim_studio/__main__.py``
 içindeki ``from .config import ...`` satırları
 ``ImportError: attempted relative import with no known parent package`` verir.
 
@@ -49,19 +49,19 @@ def _fallback_crash_handler() -> None:
     import traceback
 
     detail = traceback.format_exc()
-    fallback = Path(tempfile.gettempdir()) / "ShortsStudio-crash.log"
+    fallback = Path(tempfile.gettempdir()) / "MuslimStudio-crash.log"
     try:
         fallback.write_text(detail, encoding="utf-8", errors="replace")
     except OSError:
         fallback = None
-    message = "Shorts Studio başlatılamadı.\n\n" + detail[-1200:]
+    message = "Muslim Studio başlatılamadı.\n\n" + detail[-1200:]
     message += f"\n\nAyrıntı: {fallback}" if fallback else ""
     if sys.platform.startswith("win"):
         try:
             import ctypes
 
             ctypes.windll.user32.MessageBoxW(  # type: ignore[attr-defined]
-                None, message, "Shorts Studio — başlatma hatası", 0x10 | 0x40000)
+                None, message, "Muslim Studio — başlatma hatası", 0x10 | 0x40000)
             return
         except Exception:  # noqa: BLE001
             pass
@@ -80,7 +80,7 @@ def _run() -> int:
     logging_setup = None
     try:
         _bootstrap_path()
-        from shorts_studio import logging_setup as logging_setup_mod
+        from muslim_studio import logging_setup as logging_setup_mod
 
         logging_setup = logging_setup_mod
         _LOG_ARG = _argv_log_path()
@@ -98,7 +98,7 @@ def _run() -> int:
 
     # ---- 2) Uygulama: tüm istisnalar günlüğe + MessageBox'a ----
     try:
-        from shorts_studio.__main__ import main
+        from muslim_studio.__main__ import main
 
         return int(main() or 0)
     except SystemExit as exc:  # argparse --help gibi
@@ -111,7 +111,7 @@ def _run() -> int:
         except Exception:  # noqa: BLE001
             pass
         logging_setup.show_error_dialog(
-            "Shorts Studio — hata",
+            "Muslim Studio — hata",
             f"Uygulama başlatılamadı.\n\n{type(exc).__name__}: {exc}\n\n{detail[-1200:]}",
             logging_setup.current_log_path,
         )

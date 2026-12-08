@@ -1,6 +1,6 @@
-# Paketlenen ShortsStudio.exe için smoke test.
+# Paketlenen MuslimStudio.exe için smoke test.
 #
-# Kullanım:  pwsh -File tools/smoke_test_exe.ps1 -DistDir "dist\ShortsStudio"
+# Kullanım:  pwsh -File tools/smoke_test_exe.ps1 -DistDir "dist\MuslimStudio"
 #
 # Neden ayrı betik:
 #   * exe `console=False` (GUI alt sistemi) derlendiği için çıktısı konsola düşmez;
@@ -11,8 +11,8 @@
 #   * Hata durumunda GitHub Actions annotation'ı yayınlar (log indirilemediğinde de okunur).
 
 param(
-    [string]$DistDir = "dist\ShortsStudio",
-    [string]$ExeName = "ShortsStudio",
+    [string]$DistDir = "dist\MuslimStudio",
+    [string]$ExeName = "MuslimStudio",
     [int]$TimeoutSeconds = 300
 )
 

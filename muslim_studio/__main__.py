@@ -1,9 +1,10 @@
-"""Shorts Studio giriş noktası.
+"""Muslim Studio giriş noktası.
 
 Kullanım:
-    python -m shorts_studio                    # arayüz
-    python -m shorts_studio --selftest         # ortam/kurulum tanılaması (GUI açmadan)
-    python -m shorts_studio --selftest --with-gui   # + Qt eklentilerini offscreen doğrula
+    python -m muslim_studio                    # arayüz
+    python -m muslim_studio --selftest         # ortam/kurulum tanılaması (GUI açmadan)
+    python -m muslim_studio --selftest --with-gui   # + Qt eklentilerini offscreen doğrula
+    python -m muslim_studio --render-test      # gerçek video render smoke testi (CI)
 
 Not: Bu modül hem ``-m`` ile hem de PyInstaller'ın paketlediği ``launcher.py``
 üzerinden çalışabilir. Bu yüzden tüm importlar **mutlak** (absolute) yazılmıştır.
@@ -17,9 +18,9 @@ import os
 import sys
 import traceback
 
-# Script olarak çalıştırılırsa (``python shorts_studio/__main__.py`` veya PyInstaller
+# Script olarak çalıştırılırsa (``python muslim_studio/__main__.py`` veya PyInstaller
 # tarafından kopyalanmış hâli) paket kökü sys.path'te olmayabilir. Ekleyelim ki
-# mutlak importlar (``from shorts_studio...``) her iki durumda da çalışsın.
+# mutlak importlar (``from muslim_studio...``) her iki durumda da çalışsın.
 if __package__ in (None, ""):
     _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if _ROOT not in sys.path:
@@ -79,7 +80,7 @@ def _configure_environment() -> None:
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShortsStudio.App.1")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MuslimStudio.App.1")
         except (AttributeError, OSError):
             pass
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
@@ -87,7 +88,7 @@ def _configure_environment() -> None:
 
 def _handle_exception(exc_type, exc, tb) -> None:
     """Beklenmeyen hataları günlüğe ve kullanıcıya bildir (uygulama çökmesin)."""
-    from shorts_studio import logging_setup
+    from muslim_studio import logging_setup
 
     text = "".join(traceback.format_exception(exc_type, exc, tb))
     try:
@@ -113,12 +114,12 @@ def _handle_exception(exc_type, exc, tb) -> None:
 
 def run_selftest(with_gui: bool = False) -> int:
     """GUI olmadan temel ortam kontrolü: fontlar, FFmpeg, klasörler, (opsiyonel) Qt."""
-    from shorts_studio.config import app_home, backgrounds_dir, config_path
-    from shorts_studio.core.fonts import load_font
-    from shorts_studio.core.writer import ffmpeg_info, resolve_ffmpeg
+    from muslim_studio.config import app_home, backgrounds_dir, config_path
+    from muslim_studio.core.fonts import load_font
+    from muslim_studio.core.writer import ffmpeg_info, resolve_ffmpeg
 
     ok = True
-    _out("Shorts Studio — kendi kendini test")
+    _out("Muslim Studio — kendi kendini test")
     _out("=" * 52)
 
     # --- Fontlar (Türkçe glifler dahil) ---
@@ -175,9 +176,9 @@ def run_selftest(with_gui: bool = False) -> int:
     try:
         import numpy as np
 
-        from shorts_studio.core.music_builtin import generate_music
-        from shorts_studio.core.music_library import music_dir
-        from shorts_studio.core.music_model import MAQAMS, MusicSpec
+        from muslim_studio.core.music_builtin import generate_music
+        from muslim_studio.core.music_library import music_dir
+        from muslim_studio.core.music_model import MAQAMS, MusicSpec
 
         audio, sr = generate_music(MusicSpec(seed=1), 0.5)
         quiet = bool(np.isfinite(audio).all()) and audio.shape[1] == 2
@@ -204,7 +205,7 @@ def run_selftest(with_gui: bool = False) -> int:
 
 def font_path_for(family: str, weight: str):
     """``fonts.font_path`` sarmalayıcısı (selftest okunabilirliği için)."""
-    from shorts_studio.core.fonts import font_path
+    from muslim_studio.core.fonts import font_path
 
     return font_path(family, weight)
 
@@ -219,7 +220,7 @@ def _check_qt_offscreen() -> tuple[bool, str]:
     try:
         from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
-        app = QApplication.instance() or QApplication(["shorts_studio_selftest"])
+        app = QApplication.instance() or QApplication(["muslim_studio_selftest"])
         window = QWidget()
         label = QLabel("İnşirah Şüphesiz gölge çiçek", window)
         label.adjustSize()
@@ -233,17 +234,23 @@ def _check_qt_offscreen() -> tuple[bool, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="shorts_studio", description="Shorts Studio")
+    parser = argparse.ArgumentParser(prog="muslim_studio", description="Muslim Studio")
     parser.add_argument("--selftest", action="store_true", help="ortam tanılaması yap ve çık")
     parser.add_argument("--with-gui", action="store_true",
                         help="--selftest ile birlikte Qt arayüzünü de (offscreen) doğrula")
     parser.add_argument("--version", action="store_true", help="sürümü yazdır")
+    parser.add_argument("--render-test", action="store_true", dest="render_test",
+                        help="gerçek uçtan uca render smoke testi yapıp çık (CI)")
+    parser.add_argument("--render-out", metavar="KLASÖR", default="",
+                        help="--render-test çıktı klasörü (boşsa geçici klasör)")
+    parser.add_argument("--render-keep", action="store_true",
+                        help="--render-test dosyalarını silme (hata ayıklama)")
     parser.add_argument("--log", metavar="DOSYA",
                         help="çıktıyı ayrıca bu dosyaya yaz (konsolsuz .exe için)")
     args, _unknown = parser.parse_known_args(argv)
 
     # Günlükçü + sys.stdout/sys.stderr köprüsü (konsolsuz exe'de None olabilir).
-    from shorts_studio import logging_setup
+    from muslim_studio import logging_setup
 
     logging_setup.setup_logging(args.log)
     logging_setup.install_exception_hooks()
@@ -255,19 +262,23 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     if args.version:
-        from shorts_studio import APP_NAME, APP_VERSION
+        from muslim_studio import APP_NAME, APP_VERSION
 
         _out(f"{APP_NAME} {APP_VERSION}")
         return 0
     if args.selftest:
         return run_selftest(with_gui=args.with_gui)
+    if args.render_test:
+        from muslim_studio.render_test import run_render_test
+
+        return run_render_test(output_dir=args.render_out or None, keep=args.render_keep)
 
     try:
         return _run_gui()
     except BaseException as exc:  # noqa: BLE001 - çökme yerine açıklayıcı pencere
         detail = logging_setup.log_exception("Arayüz başlatılamadı", exc)
         logging_setup.show_error_dialog(
-            "Shorts Studio — başlatma hatası",
+            "Muslim Studio — başlatma hatası",
             f"Arayüz başlatılamadı.\n\n{type(exc).__name__}: {exc}\n\n{detail[-1200:]}",
             logging_setup.current_log_path,
         )
@@ -283,26 +294,28 @@ def _run_gui() -> int:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
-    from shorts_studio import APP_NAME, APP_VERSION
-    from shorts_studio.config import ASSETS_DIR
-    from shorts_studio.ui.main_window import MainWindow
-    from shorts_studio.ui.theme import QSS
+    from muslim_studio import APP_NAME, APP_VERSION
+    from muslim_studio.config import ASSETS_DIR
+    from muslim_studio.ui import theme
+    from muslim_studio.ui.main_window import MainWindow
 
     QApplication.setAttribute(Qt.AA_DontUseNativeMenuBar, False)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
-    app.setOrganizationName("ShortsStudio")
+    app.setOrganizationName("MuslimStudio")
     icon_path = ASSETS_DIR / "icon.png"
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
     check_icon = (ASSETS_DIR / "check.png").as_posix()
-    app.setStyleSheet(QSS.replace("__CHECK_ICON__", check_icon))
+    # Gömülü Inter fontu + Apple tarzı tema (tek vurgu: altın)
+    theme.CHECK_ICON = check_icon
+    theme.apply(app)
 
     window = MainWindow()
     window.show()
     try:
-        from shorts_studio import logging_setup
+        from muslim_studio import logging_setup
 
         logging_setup.get_logger("gui").info(
             "ana pencere açıldı (sürüm=%s, platform=%s)", APP_VERSION, app.platformName())

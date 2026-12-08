@@ -21,7 +21,8 @@ from ..backgrounds import procedural
 from ..backgrounds.store import load_image
 from ..services.cloudflare import BackgroundError, CloudflareClient
 from .effects import (DustField, GlowField, GrainField, OversizeSource, blur_fill_to_vertical,
-                      fit_cover)
+                      fit_cover, make_vignette)
+from .safe_draw import safe_multiply
 from .models import BackgroundSpec, VideoSpec
 from .runner import CancelledError, JobContext
 from .text import TextOverlay
@@ -37,6 +38,21 @@ class PreparedBackground:
     source_path: str = ""
 
 
+def fit_background(image: np.ndarray, spec: BackgroundSpec,
+                   width: int, height: int) -> np.ndarray:
+    """Görseli 9:16'ya yerleştirir: ``fill`` (kırp) veya ``blur`` (bulanık genişlet).
+
+    Kare (1024×1024 gibi) ve yatay görsellerde kullanıcı seçer. Sonuç her zaman
+    tam olarak ``width × height``; boş/siyah yan bant yok.
+    """
+    if image is None or getattr(image, "size", 0) == 0:
+        raise ValueError("Görsel boş")
+    if (spec.fit_mode or "fill") == "blur":
+        return blur_fill_to_vertical(image, width, height)
+    return fit_cover(image, width, height, getattr(spec, "focus_x", 0.5),
+                     getattr(spec, "focus_y", 0.5))
+
+
 def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
                        width: int, height: int) -> PreparedBackground:
     """Arka planı moda göre hazırlar; hata durumunda prosedürel yedeğe düşer."""
@@ -49,7 +65,7 @@ def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
         if path and Path(path).exists():
             try:
                 img = load_image(path, rgb=True)
-                return PreparedBackground(fit_cover(img, width, height),
+                return PreparedBackground(fit_background(img, spec, width, height),
                                           list(spec.glow_points), "image", "", path)
             except (OSError, ValueError) as exc:
                 warning = f"Görsel okunamadı ({exc}); prosedürel arka plana geçildi."
@@ -63,7 +79,7 @@ def resolve_background(spec: BackgroundSpec, settings: dict, ctx: JobContext,
         if spec.image_path and Path(spec.image_path).exists():
             try:
                 img = load_image(spec.image_path, rgb=True)
-                return PreparedBackground(fit_cover(img, width, height),
+                return PreparedBackground(fit_background(img, spec, width, height),
                                           list(spec.glow_points), "ai", "", spec.image_path)
             except (OSError, ValueError):
                 pass
@@ -194,6 +210,110 @@ def _write_temp_wav(audio, sample_rate: int, target: Path) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Sahne: önizleme ve render aynı hattı kullanır (önizleme = render)
+# --------------------------------------------------------------------------- #
+class Scene:
+    """Bir ``VideoSpec`` için pahalı katmanları bir kez hazırlar, kare üretir.
+
+    Önizleme ve render **aynı** sınıfı kullanır; böylece çıktı birebir aynıdır.
+    Önizleme düşük çözünürlükte (ör. 540×960) kurulur — hem hızlıdır hem de
+    büyük ekranda daha keskin görünür (1080p kareyi küçültmek yerine doğrudan
+    hedef çözünürlükte çizim).
+    """
+
+    def __init__(self, spec: VideoSpec, width: int, height: int,
+                 background: np.ndarray | None = None,
+                 fast_background: bool = False):
+        self.spec = spec
+        self.width = int(width)
+        self.height = int(height)
+        self.duration = float(spec.duration)
+        bg_spec = spec.background
+        if bg_spec.mode == "ai" and not (bg_spec.image_path and Path(bg_spec.image_path).exists()):
+            # AI görseli yok: prosedürel yedeğe düş (ağ isteği yapılmaz)
+            bg_spec = BackgroundSpec(mode="procedural",
+                                     procedural_preset=bg_spec.procedural_preset,
+                                     glow_points=bg_spec.glow_points, seed=bg_spec.seed)
+        self.effective_background = bg_spec
+        if background is None:
+            if fast_background and not (bg_spec.image_path and Path(bg_spec.image_path).exists()):
+                small = (max(2, self.width // 3), max(2, self.height // 3))
+                bg = _quick_background_cached(bg_spec, *small)
+                bg = cv2.resize(bg, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+            else:
+                bg = _quick_background(bg_spec, self.width, self.height)
+        else:
+            bg = background
+        img = fit_cover(bg, self.width, self.height) \
+            if bg.shape[:2] != (self.height, self.width) else bg.copy()
+        motion = spec.motion
+        self.overlay = TextOverlay(spec.text, self.width, self.height, self.duration)
+        self.source = None
+        if motion.enabled:
+            self.source = OversizeSource(img, self.width, self.height, motion.zoom_start,
+                                         motion.zoom_end, motion.pan_x, motion.pan_y,
+                                         motion.ease)
+            self.static = None
+        else:
+            self.static = img
+        points = self.points()
+        self.glow = GlowField(points, self.width, self.height, motion.glow_strength,
+                              damp_rect=self.overlay.layout.panel_rect)
+        self.dust = DustField(motion.particles, self.width, self.height,
+                              strength=motion.particle_strength)
+        self.vignette = make_vignette(self.width, self.height, motion.vignette)
+        self.grain = GrainField(self.width, self.height, motion.grain, frames=2)
+
+    # ------------------------------------------------------------------ #
+    def points(self) -> list:
+        """Işıma noktaları: kullanıcı/motor tarafından bulunmuşsa onlar.
+
+        Hiç yoksa arka plandan **otomatik** çıkarılır (bkz. ``light_points``).
+        """
+        points = list(getattr(self.effective_background, "glow_points", None) or [])
+        if points:
+            return points
+        image = None
+        if self.source is not None:
+            image = self.source.source
+        elif self.static is not None:
+            image = self.static
+        if image is None:
+            return []
+        try:
+            from .light_points import find_light_points
+
+            found = find_light_points(image, max_points=8,
+                                      exclude_top=float(self.overlay.layout.panel_rect[1])
+                                      / max(1, self.height))
+        except Exception:            # noqa: BLE001 - nokta bulma asla render'ı bozmaz
+            return []
+        return [[p.x, p.y] for p in found]
+
+    # ------------------------------------------------------------------ #
+    def frame(self, t_ratio: float, out: np.ndarray | None = None,
+              frame_index: int = 0) -> np.ndarray:
+        """t oranı 0..1 için kareyi üretir."""
+        if out is None:
+            out = np.empty((self.height, self.width, 3), np.uint8)
+        ratio = max(0.0, min(1.0, float(t_ratio)))
+        t = ratio * self.duration
+        if self.source is not None:
+            self.source.render(ratio, out=out)
+        else:
+            np.copyto(out, self.static)
+        motion = self.spec.motion
+        if motion.enabled:
+            self.glow.apply(out, t)
+            self.dust.apply(out, t)
+        self.overlay.composite(out, t)
+        if self.vignette is not None:
+            out[:] = safe_multiply(out, self.vignette)
+        self.grain.apply(out, frame_index)
+        return out
+
+
+# --------------------------------------------------------------------------- #
 @dataclass
 class RenderResult:
     video_path: Path
@@ -248,24 +368,14 @@ def render_video(
 
     # ------------------------------------------------- 2) statik katmanlar
     ctx.progress(5.0, "Katmanlar hazırlanıyor…", force=True)
+    # Önizleme ile AYNI hat: Scene (böylece önizleme = render)
+    scene = Scene(spec, width, height, background=bg.image)
     motion = spec.motion
-    if motion.enabled:
-        source = OversizeSource(bg.image, width, height, motion.zoom_start, motion.zoom_end,
-                                motion.pan_x, motion.pan_y, motion.ease)
-        static_background = None
-    else:
-        source = None
-        static_background = bg.image.copy()
-
-    overlay = TextOverlay(spec.text, width, height, spec.duration)
-    panel_rect = overlay.layout.panel_rect
-    glow = GlowField(bg.glow_points, width, height, strength=motion.glow_strength,
-                     seed=abs(hash(stem)) % 1000, damp_rect=panel_rect, damp_factor=0.5)
-    from .effects import make_vignette
-
-    vignette = make_vignette(width, height, motion.vignette)
-    grain = GrainField(width, height, motion.grain, frames=4)
-    dust = DustField(motion.particles, width, height, strength=motion.particle_strength)
+    if not scene.glow.sprites and motion.enabled:
+        # Işık noktası bulunamadıysa sahne yine de üretilir (ışıma katmanı boş)
+        ctx.log("Otomatik ışık noktası bulunamadı; ışıma katmanı atlandı.")
+    elif motion.enabled and bg.glow_points:
+        ctx.log(f"Işıma noktaları: {len(bg.glow_points)}")
     ctx.progress(8.0, "Katmanlar hazır", force=True)
 
     # ---------------------------------------------------------- 3) kodlama
@@ -297,20 +407,12 @@ def render_video(
             t = index / float(fps)
             progress_t = index / max(1, total_frames - 1)
 
-            if source is not None:
-                source.render(progress_t, out=frame)
-            else:
-                assert static_background is not None
-                np.copyto(frame, static_background)
-
-            if motion.enabled:
-                glow.apply(frame, t)
-                dust.apply(frame, t)
-            overlay.composite(frame, t)
-            if vignette is not None:
-                cv2.multiply(frame, vignette, dst=frame, scale=1.0 / 255.0, dtype=cv2.CV_8U)
-            grain.apply(frame, index)
-
+            try:
+                scene.frame(progress_t, out=frame, frame_index=index)
+            except Exception as exc:      # noqa: BLE001 - tek kare tüm işi bitirmesin
+                ctx.log(f"Kare {index} üretilemedi ({type(exc).__name__}: {exc}); "
+                        "önceki kare tekrarlandı.")
+                warnings.append(f"Kare {index} atlandı: {type(exc).__name__}")
             writer.write(frame)
 
             if index % 10 == 0:
@@ -381,47 +483,15 @@ def preview_frame(spec: VideoSpec, t_ratio: float = 0.8,
                   size: tuple[int, int] | None = None, fast: bool = False) -> np.ndarray:
     """Belirli bir andaki kareyi döndürür (ağ isteği yapmaz).
 
-    ``fast=True``: prosedürel arka plan daha düşük çözünürlükte üretilir
-    (yazarken hızlı önizleme için). AI modunda görsel yoksa prosedürel yedek kullanılır.
+    Önizleme ölçeğinde (``size``) doğrudan çizilir: 1080p kareyi küçültmekten
+    daha hızlı ve daha keskindir. Render ile **aynı** ``Scene`` hattı kullanılır.
     """
     spec.validate()
-    width, height = spec.width, spec.height
-    bg_spec = spec.background
-    if bg_spec.mode == "ai" and not (bg_spec.image_path and Path(bg_spec.image_path).exists()):
-        bg_spec = BackgroundSpec(mode="procedural", procedural_preset=bg_spec.procedural_preset,
-                                 glow_points=bg_spec.glow_points, seed=bg_spec.seed)
-    if fast and not (bg_spec.image_path and Path(bg_spec.image_path).exists()):
-        small = (width // 3, height // 3)
-        bg = _quick_background_cached(bg_spec, *small)
-        bg = cv2.resize(bg, (width, height), interpolation=cv2.INTER_LINEAR)
-    else:
-        bg = _quick_background(bg_spec, width, height)
-    img = fit_cover(bg, width, height) if bg.shape[:2] != (height, width) else bg.copy()
-
-    t = max(0.0, min(1.0, t_ratio)) * spec.duration
-    motion = spec.motion
-    if motion.enabled:
-        src = OversizeSource(img, width, height, motion.zoom_start, motion.zoom_end,
-                             motion.pan_x, motion.pan_y, motion.ease)
-        frame = src.render(max(0.0, min(1.0, t_ratio)))
-    else:
-        frame = img.copy()
-
-    overlay_preview = TextOverlay(spec.text, width, height, spec.duration)
-    GlowField(bg_spec.glow_points, width, height, motion.glow_strength,
-              damp_rect=overlay_preview.layout.panel_rect).apply(frame, t)
-    DustField(motion.particles, width, height, strength=motion.particle_strength).apply(frame, t)
-    overlay_preview.composite(frame, t)
-    vign = None
-    from .effects import make_vignette
-
-    vign = make_vignette(width, height, motion.vignette)
-    if vign is not None:
-        cv2.multiply(frame, vign, dst=frame, scale=1.0 / 255.0, dtype=cv2.CV_8U)
-    GrainField(width, height, motion.grain, frames=2).apply(frame, 0)
-    if size:
-        frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-    return frame
+    width, height = (int(size[0]), int(size[1])) if size else (spec.width, spec.height)
+    width = max(16, width)
+    height = max(16, height)
+    scene = Scene(spec, width, height, fast_background=fast)
+    return scene.frame(max(0.0, min(1.0, t_ratio)))
 
 
 def _quick_background(spec: BackgroundSpec, width: int, height: int) -> np.ndarray:

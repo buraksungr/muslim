@@ -17,14 +17,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.core.effects import (  # noqa: E402
+from muslim_studio.core.effects import (  # noqa: E402
     DustField, GlowField, GrainField, OversizeSource, blur_fill_to_vertical, fit_cover,
     make_vignette,
 )
-from shorts_studio.core.models import VideoSpec  # noqa: E402
-from shorts_studio.core.renderer import preview_frame, render_video  # noqa: E402
-from shorts_studio.core.runner import CancelledError, JobContext  # noqa: E402
-from shorts_studio.core.writer import ffmpeg_path  # noqa: E402
+from muslim_studio.core.models import VideoSpec  # noqa: E402
+from muslim_studio.core.renderer import preview_frame, render_video  # noqa: E402
+from muslim_studio.core.runner import CancelledError, JobContext  # noqa: E402
+from muslim_studio.core.writer import ffmpeg_path  # noqa: E402
 
 W, H = 1080, 1920
 
@@ -190,7 +190,7 @@ def test_ai_without_keys_falls_back_to_procedural(tmp_path: Path) -> None:
 
 
 def test_project_json_persists_spec(tmp_path: Path) -> None:
-    from shorts_studio.core.models import Project
+    from muslim_studio.core.models import Project
 
     project = Project(name="T")
     project.items = [_spec(4.0)]
@@ -263,12 +263,12 @@ def test_selftest_module_runs_as_script() -> None:
     import sys
 
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "shorts_studio" / "__main__.py"), "--version"],
+        [sys.executable, str(ROOT / "muslim_studio" / "__main__.py"), "--version"],
         capture_output=True, text=True, timeout=120,
-        env={**os.environ, "SHORTS_STUDIO_HOME": str(ROOT / "userdata_test")},
+        env={**os.environ, "MUSLIM_STUDIO_HOME": str(ROOT / "userdata_test")},
     )
     assert proc.returncode == 0, proc.stderr[-800:]
-    assert "Shorts Studio" in proc.stdout
+    assert "Muslim Studio" in proc.stdout
 
 
 def test_selftest_reports_ascii_marker(tmp_path) -> None:
@@ -281,7 +281,7 @@ def test_selftest_reports_ascii_marker(tmp_path) -> None:
         [sys.executable, str(ROOT / "launcher.py"), "--selftest", "--log", str(log)],
         capture_output=True, text=True, timeout=180,
         encoding="cp1252", errors="replace",     # çocuk süreç cp1252 yazıyor
-        env={**os.environ, "SHORTS_STUDIO_HOME": str(tmp_path / "home"),
+        env={**os.environ, "MUSLIM_STUDIO_HOME": str(tmp_path / "home"),
              "PYTHONIOENCODING": "cp1252"},   # Windows konsolunu taklit et
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -308,7 +308,7 @@ def test_verify_bundle_is_encoding_safe(tmp_path) -> None:
 
 
 def test_resolve_ffmpeg_finds_binary() -> None:
-    from shorts_studio.core.writer import resolve_ffmpeg
+    from muslim_studio.core.writer import resolve_ffmpeg
 
     exe = resolve_ffmpeg()
     assert exe and Path(exe).exists()
@@ -316,7 +316,7 @@ def test_resolve_ffmpeg_finds_binary() -> None:
 
 def test_spec_declares_ffmpeg_and_fonts() -> None:
     """spec dosyası FFmpeg ikilisini ve fontları pakete koymayı bildirmeli."""
-    spec = (ROOT / "shorts_studio.spec").read_text(encoding="utf-8")
+    spec = (ROOT / "muslim_studio.spec").read_text(encoding="utf-8")
     assert "imageio_ffmpeg/binaries" in spec
     assert "assets/fonts" in spec
     assert "launcher.py" in spec           # göreli import tuzağına geri dönülmesin
@@ -325,7 +325,7 @@ def test_spec_declares_ffmpeg_and_fonts() -> None:
 
 def test_spec_is_pyinstaller6_compatible() -> None:
     """PyInstaller 6 ``cipher``/``win_no_prefer_redirects`` verilirse derlemeyi durdurur."""
-    spec = (ROOT / "shorts_studio.spec").read_text(encoding="utf-8")
+    spec = (ROOT / "muslim_studio.spec").read_text(encoding="utf-8")
     # Yorumları çıkar: "cipher" yalnızca açıklamada geçebilir, kodda geçmemeli
     code = "\n".join(
         line.split("#", 1)[0] for line in spec.splitlines()
@@ -343,18 +343,23 @@ def test_verify_bundle_passes_on_built_repo_layout(tmp_path) -> None:
     import subprocess
     import sys
 
-    dist = tmp_path / "ShortsStudio"
+    dist = tmp_path / "MuslimStudio"
     internal = dist / "_internal"
     (internal / "assets" / "fonts").mkdir(parents=True)
-    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
+    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf",
+              "CormorantGaramond-Regular.ttf", "InterVariable.ttf"):
         shutil.copy(ROOT / "assets" / "fonts" / f, internal / "assets" / "fonts" / f)
     for f in ("icon.png", "check.png"):
         shutil.copy(ROOT / "assets" / f, internal / "assets" / f)
-    (dist / "ShortsStudio.exe").write_bytes(b"x" * 1024)
+    (dist / "MuslimStudio.exe").write_bytes(b"x" * 1024)
     (internal / "imageio_ffmpeg" / "binaries").mkdir(parents=True)
     (internal / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64-v9.0.2.exe").write_bytes(b"x")
     (internal / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
     (internal / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    # v1.1.0: Qt Multimedia ("Ön dinle") + gömülü Inter arayüz fontu
+    (internal / "PySide6" / "Qt6Multimedia.dll").write_bytes(b"x")
+    (internal / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
+    (internal / "PySide6" / "plugins" / "multimedia" / "windowsmediaplugin.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(ROOT / "tools" / "verify_bundle.py"), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
@@ -377,17 +382,20 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
     script = ROOT / "tools" / "verify_bundle.py"
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "ShortsStudio.exe").write_bytes(b"x")
+    (dist / "MuslimStudio.exe").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(script), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 1
     assert "FFmpeg" in proc.stderr and "qwindows" in proc.stderr
+    # v1.1.0: Qt Multimedia eksikse "Ön dinle sessiz kalır" uyarısı da çıkmalı
+    assert "Multimedia" in proc.stderr
 
     # Şimdi tüm parçaları yerleştir → geçmeli
     import shutil
 
     (dist / "assets" / "fonts").mkdir(parents=True)
-    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf", "CormorantGaramond-Regular.ttf"):
+    for f in ("EBGaramond-Regular.ttf", "EBGaramond-SemiBold.ttf",
+              "CormorantGaramond-Regular.ttf", "InterVariable.ttf"):
         shutil.copy(ROOT / "assets" / "fonts" / f, dist / "assets" / "fonts" / f)
     shutil.copy(ROOT / "assets" / "icon.png", dist / "assets" / "icon.png")
     shutil.copy(ROOT / "assets" / "check.png", dist / "assets" / "check.png")
@@ -395,6 +403,9 @@ def test_verify_bundle_detects_missing_parts(tmp_path) -> None:
     (dist / "imageio_ffmpeg" / "binaries" / "ffmpeg-win-x86_64.exe").write_bytes(b"x")
     (dist / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
     (dist / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"x")
+    (dist / "PySide6" / "Qt6Multimedia.dll").write_bytes(b"x")
+    (dist / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
+    (dist / "PySide6" / "plugins" / "multimedia" / "windowsmediaplugin.dll").write_bytes(b"x")
     proc = subprocess.run([sys.executable, str(script), str(dist)],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr
@@ -454,7 +465,7 @@ def test_logging_setup_survives_none_streams(tmp_path) -> None:
     proc = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, timeout=180,
         env={**os.environ, "SETUP_LOG_DIR": str(logdir),
-             "SHORTS_STUDIO_HOME": str(tmp_path / "home")},
+             "MUSLIM_STUDIO_HOME": str(tmp_path / "home")},
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     log = (logdir / "app.log").read_text(encoding="utf-8")
@@ -464,7 +475,7 @@ def test_logging_setup_survives_none_streams(tmp_path) -> None:
 
 def test_log_stream_fallback_records_prints(tmp_path) -> None:
     """stdout None iken print() çağrıları günlüğe düşmeli (AttributeError yok)."""
-    from shorts_studio import logging_setup
+    from muslim_studio import logging_setup
 
     logfile = tmp_path / "app.log"
     saved_out, saved_err = sys.stdout, sys.stderr
@@ -485,26 +496,26 @@ def test_log_stream_fallback_records_prints(tmp_path) -> None:
 
 
 def test_app_data_uses_roaming_appdata(tmp_path, monkeypatch) -> None:
-    """Ayarlar %APPDATA%\\ShortsStudio altında olmalı; program klasörüne yazılmaz."""
-    from shorts_studio import config, logging_setup
+    """Ayarlar %APPDATA%\\MuslimStudio altında olmalı; program klasörüne yazılmaz."""
+    from muslim_studio import config, logging_setup
 
-    monkeypatch.delenv("SHORTS_STUDIO_HOME", raising=False)
+    monkeypatch.delenv("MUSLIM_STUDIO_HOME", raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
     # Windows yol kuralını test etmek için platformu taklit et
     monkeypatch.setattr(logging_setup, "is_windows", lambda: True)
 
-    assert logging_setup.app_data_root() == tmp_path / "Roaming" / "ShortsStudio"
-    assert logging_setup.local_app_data_root() == tmp_path / "Local" / "ShortsStudio"
+    assert logging_setup.app_data_root() == tmp_path / "Roaming" / "MuslimStudio"
+    assert logging_setup.local_app_data_root() == tmp_path / "Local" / "MuslimStudio"
     home = config.app_home()
-    assert home == tmp_path / "Roaming" / "ShortsStudio"
+    assert home == tmp_path / "Roaming" / "MuslimStudio"
     # Paket klasörünün altında userdata oluşmamalı
     assert "userdata" not in str(home)
     assert config.config_path().parent == home
 
 
 def test_logs_dir_honours_setup_log_dir(tmp_path, monkeypatch) -> None:
-    from shorts_studio import logging_setup
+    from muslim_studio import logging_setup
 
     monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "kurulum-loglari"))
     assert logging_setup.logs_dir() == tmp_path / "kurulum-loglari"
@@ -513,7 +524,7 @@ def test_logs_dir_honours_setup_log_dir(tmp_path, monkeypatch) -> None:
 
 def test_crash_handler_writes_and_notifies(tmp_path, monkeypatch) -> None:
     """Yakalanmamış istisna günlüğe yazılmalı; MessageBox çağrısı yapılmalı."""
-    from shorts_studio import logging_setup
+    from muslim_studio import logging_setup
 
     logfile = tmp_path / "crash.log"
     logging_setup.setup_logging(logfile, force=True)
@@ -546,10 +557,10 @@ def test_crash_handler_writes_and_notifies(tmp_path, monkeypatch) -> None:
 
 def test_installer_script_contract() -> None:
     """Inno Setup betiği: sürüm parametresi, kullanıcı klasörü, dil, kaldırıcı."""
-    iss = (ROOT / "installer" / "ShortsStudio.iss").read_text(encoding="utf-8")
-    assert "OutputBaseFilename=ShortsStudio-Setup-{#AppVersion}" in iss
+    iss = (ROOT / "installer" / "MuslimStudio.iss").read_text(encoding="utf-8")
+    assert "OutputBaseFilename=MuslimStudio-Setup-{#AppVersion}" in iss
     assert "PrivilegesRequired=lowest" in iss
-    assert r"{localappdata}\Programs\ShortsStudio" in iss
+    assert r"{localappdata}\Programs\MuslimStudio" in iss
     assert "compression=lzma2" in iss.lower()
     assert "Turkish.isl" in iss and "Default.isl" in iss
     assert "UninstallDisplayIcon" in iss
@@ -563,7 +574,7 @@ def test_workflow_uses_installer_not_zip() -> None:
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "innosetup" in wf.lower()
     assert "/DAppVersion=" in wf
-    assert "ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe" in wf
+    assert "MuslimStudio-Setup-${{ steps.ver.outputs.version }}.exe" in wf
     assert "Compress-Archive" not in wf
     assert ".zip" not in wf.replace("${{", "")
     assert "/VERYSILENT" in wf and "/SUPPRESSMSGBOXES" in wf

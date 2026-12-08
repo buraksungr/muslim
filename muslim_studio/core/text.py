@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .effects import smoothstep
+from .safe_draw import blend_over, intersect_roi
 from .fonts import load_font, wrap_text
 from .models import TextSpec
 
@@ -94,6 +95,11 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         panel_x = margin
     else:
         panel_x = (width - panel_w) // 2
+    # Serbest konum (kullanıcı önizlemede sürüklediyse): panel merkezi taşınır,
+    # çerçeve içinde kalacak şekilde sınırlanır. Önizleme = render.
+    if spec.offset_x >= 0.0:
+        panel_x = int(round(spec.offset_x * width - panel_w / 2))
+        panel_x = max(margin // 2, min(width - panel_w - margin // 2, panel_x))
     content_w = panel_w - 2 * pad
 
     anchor = {"left": "la", "center": "ma", "right": "ra"}[spec.align]
@@ -144,7 +150,13 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
     body_h = len(flat) * line_h
     panel_h = head_h + body_h + 2 * pad + int(height * 0.012)
     panel_h = min(panel_h, int(height * PANEL_MAX_H_RATIO))
-    panel_y = max(int(height * 0.06), (height - panel_h) // 2)
+    if spec.offset_x >= 0.0 or spec.offset_y != 0.5:
+        # Dikey konum: kullanıcı seçimi (0 = üst, 1 = alt), çerçevede sınırlı
+        panel_y = int(round(spec.offset_y * height - panel_h / 2))
+        panel_y = max(int(height * 0.03), min(height - panel_h - int(height * 0.03),
+                                              panel_y))
+    else:
+        panel_y = max(int(height * 0.06), (height - panel_h) // 2)
 
     lines: list[TextLine] = []
     y = panel_y + pad
@@ -374,7 +386,7 @@ class TextOverlay:
         """Satırın o anki metin ve gölge maskelerini üretir (L, uint8)."""
         font = load_font(self.spec.font_family, line.weight, line.font_size)
         x0, y0, x1, y1 = self._line_bbox(line, font)
-        w, h = x1 - x0, y1 - y0
+        w, h = max(1, x1 - x0), max(1, y1 - y0)
         mask = Image.new("L", (w, h), 0)
         d = ImageDraw.Draw(mask)
         # Çizim koordinatları: satır x/y → bbox içi
@@ -426,17 +438,15 @@ class TextOverlay:
 
     @staticmethod
     def _blend(frame: np.ndarray, alpha: np.ndarray, premul: np.ndarray, x: int, y: int) -> None:
-        h, w = alpha.shape[:2]
-        fh, fw = frame.shape[:2]
-        x1, y1 = min(fw, x + w), min(fh, y + h)
-        if x1 <= x or y1 <= y:
-            return
-        a = alpha[: y1 - y, : x1 - x]
-        p = premul[: y1 - y, : x1 - x]
-        roi = frame[y:y1, x:x1]
-        inv = np.repeat((255 - a)[..., None], 3, axis=2)
-        cv2.multiply(roi, inv, dst=roi, scale=1.0 / 255.0, dtype=cv2.CV_8U)
-        cv2.add(roi, p, dst=roi)
+        """Katmanı güvenli bindirir.
+
+        ÖNEMLİ: ``x``/``y`` negatifse (panel/satır ekran dışına taştıysa)
+        ``frame[y:y1, x:x1]`` boş bir dilim üretir (Python negatif indeksi
+        "sondan say" olarak yorumlar) ve ``cv2.multiply`` OpenCV 5'te
+        ``arithm.cpp`` assert'i ile çöker. Bu yüzden kırpma ``blend_over``
+        içinde yapılır; asla boş ROI ile cv2 çağrılmaz.
+        """
+        blend_over(frame, alpha, premul, int(x), int(y))
 
     def _state_for(self, line: TextLine, t: float, fade: float) -> tuple[int, int]:
         """(tam yazılmış karakter sayısı, ilk kısmi karakterin alfa kademesi)."""
@@ -544,10 +554,10 @@ class TextOverlay:
         cy = line.y_top + int(line.font_size * 0.12)
         h = self.layout.cursor_height
         w = max(2, int(line.font_size * 0.055))
-        x0, y0 = max(0, cx), max(0, cy)
-        x1, y1 = min(frame.shape[1], cx + w), min(frame.shape[0], cy + h)
-        if x1 <= x0 or y1 <= y0:
+        geom = intersect_roi(cx, cy, w, h, frame.shape[1], frame.shape[0])
+        if geom is None:
             return
+        x0, y0, x1, y1, _sx, _sy = geom
         color = np.array(self.layout.color, dtype=np.uint16)
         roi = frame[y0:y1, x0:x1].astype(np.uint16)
         out = (roi * (255 - alpha) + color * alpha) // 255

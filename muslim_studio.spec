@@ -2,13 +2,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 #
 # Kullanım (build_windows.bat ve .github/workflows/release.yml bunu kullanır):
-#   pyinstaller shorts_studio.spec --noconfirm --clean
+#   pyinstaller muslim_studio.spec --noconfirm --clean
 #
-# Çıktı: dist/ShortsStudio/ShortsStudio.exe  (tek klasör; DLL'ler ve eklentiler yanında)
+# Çıktı: dist/MuslimStudio/MuslimStudio.exe  (tek klasör; DLL'ler ve eklentiler yanında)
 #
 # Notlar:
 #  * Giriş noktası ``launcher.py``'dir: PyInstaller betiği script olarak çalıştırdığı
-#    için ``shorts_studio/__main__.py`` içindeki göreli importlar kırılırdı.
+#    için ``muslim_studio/__main__.py`` içindeki göreli importlar kırılırdı.
 #  * imageio-ffmpeg'in FFmpeg ikilisi AÇIKÇA ``imageio_ffmpeg/binaries`` altına
 #    kopyalanır (çalışma anında ``writer.resolve_ffmpeg`` buraya bakar).
 #  * ``console=False``: konsol penceresi yok. Bu yüzden --selftest çıktısı
@@ -82,6 +82,9 @@ if _analysis_accepts("win_private_assemblies"):
     SPEC_COMPAT["win_private_assemblies"] = False
 
 hiddenimports = [
+    # "Ön dinle": QtMultimedia + arka uç eklentileri (windowsmediafoundation/ffmpeg)
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
     "PIL._tkinter_finder",
     "imageio_ffmpeg",
     "imageio_ffmpeg.binaries",
@@ -92,6 +95,25 @@ try:
     hiddenimports += collect_submodules("imageio_ffmpeg")
 except Exception:
     pass
+
+# Qt Multimedia eklentileri (medya arka uçları: windowsmediafoundation, ffmpeg).
+# PyInstaller'ın PySide6 kancası bunları çoğu zaman getirir; yine de açıkça
+# topluyoruz ki kurulu .exe'de "Ön dinle" sessiz kalmasın.
+try:
+    from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
+    for pkg in ("PySide6",):
+        for pattern in ("plugins/multimedia/*", "plugins/tls/*"):
+            try:
+                datas += collect_data_files(pkg, includes=[pattern])
+            except Exception:
+                pass
+        try:
+            binaries += collect_dynamic_libs(pkg, search_patterns=["Qt6Multimedia*"])
+        except Exception:
+            pass
+except Exception as exc:  # pragma: no cover
+    print(f"[spec] UYARI: Qt Multimedia eklentileri: {exc}")
 
 binaries = []
 try:
@@ -111,7 +133,9 @@ a = Analysis(
     excludes=[
         "tkinter", "matplotlib", "pandas", "scipy", "IPython", "notebook",
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
-        "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia",
+        "PySide6.QtQuick", "PySide6.QtQml",
+        # DİKKAT: PySide6.QtMultimedia **hariç tutulmamalı** — "Ön dinle"
+        # düğmeleri buna bağlı (v1.0.3'te yanlışlıkla dışlanmıştı, ses çıkmıyordu).
         "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtNetworkAuth",
         "PySide6.QtBluetooth", "PySide6.QtSql", "PySide6.QtTest",
         "PySide6.Qt3DCore", "PySide6.Qt3DRender",
@@ -127,7 +151,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ShortsStudio",
+    name="MuslimStudio",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -148,7 +172,7 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="ShortsStudio",
+    name="MuslimStudio",
 )
 
 # NOT: Paket içeriği doğrulaması BURADA YAPILMAZ.

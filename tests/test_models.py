@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shorts_studio.core.models import (  # noqa: E402
+from muslim_studio.core.models import (  # noqa: E402
     DEFAULT_BACKGROUND_PROMPT, Project, TextSpec, VideoSpec, default_project, slugify,
 )
 
@@ -105,3 +105,44 @@ def test_overlay_text() -> None:
     text = spec.overlay.as_text()
     assert "Başlık" in text and "Açıklama" in text
     assert "#shorts" in text and "#ayet" in text
+
+
+# --------------------------------------------------------------------------- #
+# v1.1.0: marka değişikliği — eski veri klasörünün taşınması
+# --------------------------------------------------------------------------- #
+def test_legacy_shorts_studio_data_is_copied(tmp_path, monkeypatch) -> None:
+    """%APPDATA%\\ShortsStudio → %APPDATA%\\MuslimStudio (anahtarlar kaybolmasın)."""
+    from muslim_studio.logging_setup import migrate_legacy_data
+
+    old = tmp_path / "ShortsStudio"
+    (old / "backgrounds").mkdir(parents=True)
+    (old / "config.json").write_text('{"gemini_api_key": "abc"}', encoding="utf-8")
+    (old / "backgrounds" / "bir.png").write_bytes(b"png")
+    new = tmp_path / "MuslimStudio"
+
+    assert migrate_legacy_data(new) is True
+    assert (new / "config.json").read_text(encoding="utf-8") == '{"gemini_api_key": "abc"}'
+    assert (new / "backgrounds" / "bir.png").read_bytes() == b"png"
+    assert (new / "migrated_from.json").exists()
+    # ikinci kez çalışmaz
+    assert migrate_legacy_data(new) is False
+
+
+def test_migration_does_not_overwrite_existing_settings(tmp_path) -> None:
+    from muslim_studio.logging_setup import migrate_legacy_data
+
+    old = tmp_path / "ShortsStudio"
+    old.mkdir()
+    (old / "config.json").write_text('{"gemini_api_key": "ESKI"}', encoding="utf-8")
+    new = tmp_path / "MuslimStudio"
+    new.mkdir()
+    (new / "config.json").write_text('{"gemini_api_key": "YENI"}', encoding="utf-8")
+
+    assert migrate_legacy_data(new) is False
+    assert "YENI" in (new / "config.json").read_text(encoding="utf-8")
+
+
+def test_migration_without_legacy_folder_is_noop(tmp_path) -> None:
+    from muslim_studio.logging_setup import migrate_legacy_data
+
+    assert migrate_legacy_data(tmp_path / "MuslimStudio") is False

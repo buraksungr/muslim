@@ -1,6 +1,6 @@
 """Üretilen / içe aktarılan müziklerin kütüphanesi.
 
-Dosyalar ``%APPDATA%\\ShortsStudio\\music\\`` altında tutulur (program klasörüne
+Dosyalar ``%APPDATA%\\MuslimStudio\\music\\`` altında tutulur (program klasörüne
 yazılmaz). Her müzik için isim, makam, seed, süre ve kaynak bir JSON dizininde
 saklanır; böylece arayüzde listelenip **tekrar kullanılabilir**.
 

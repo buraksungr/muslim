@@ -1,0 +1,974 @@
+"""Sağ paneldeki bölümler: İçerik, Görünüm, Müzik, Taslaklar, Şablonlar, Ayarlar.
+
+Her bölüm bağımsız bir ``QWidget``'tir; ana pencere bunları bir ``QStackedWidget``
+içinde gösterir. Ortak kurallar:
+
+* Yalnızca o bölüme ait ayarlar; az kullanılanlar **Gelişmiş** açılır grubunda.
+* Düğmeler metne göre genişler (``minimumWidth`` zorlaması yok) — 125%/150%
+  Windows ölçeklemesinde metin kesilmez.
+* Tüm uzun açıklamalar ``role="hint"`` (soluk, 12 px).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QSize as QCoreSize, Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSlider,
+    QSpinBox, QVBoxLayout, QWidget,
+)
+
+from ..core.models import FONT_FAMILIES, Project, VideoSpec
+from . import theme
+
+# --------------------------------------------------------------------------- #
+# Yardımcılar
+# --------------------------------------------------------------------------- #
+def hint(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setProperty("role", "hint")
+    return label
+
+
+def caption(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setProperty("role", "caption")
+    return label
+
+
+def button(text: str, accent: bool = False, tooltip: str = "") -> QPushButton:
+    btn = QPushButton(text)
+    if accent:
+        btn.setProperty("accent", True)
+    if tooltip:
+        btn.setToolTip(tooltip)
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)   # metne göre genişler
+    return btn
+
+
+def scroll_wrap(page: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setWidget(page)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    area.setFrameShape(QScrollArea.NoFrame)
+    return area
+
+
+def form() -> QFormLayout:
+    layout = QFormLayout()
+    layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    layout.setRowWrapPolicy(QFormLayout.DontWrapRows)
+    layout.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    layout.setHorizontalSpacing(10)
+    layout.setVerticalSpacing(10)
+    return layout
+
+
+def page_layout(title: str, subtitle: str = "") -> tuple[QWidget, QVBoxLayout]:
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(18, 8, 18, 16)
+    layout.setSpacing(12)
+    heading = QLabel(title)
+    heading.setProperty("role", "hero")
+    layout.addWidget(heading)
+    if subtitle:
+        layout.addWidget(hint(subtitle))
+    return page, layout
+
+
+def advanced_box(title: str = "Gelişmiş") -> tuple[QGroupBox, QVBoxLayout]:
+    box = QGroupBox(title)
+    box.setCheckable(True)
+    box.setChecked(False)
+    inner = QVBoxLayout(box)
+    inner.setContentsMargins(10, 12, 10, 8)
+    inner.setSpacing(8)
+
+    def _toggle(checked: bool) -> None:
+        for i in range(inner.count()):
+            item = inner.itemAt(i)
+            widget = item.widget() if item else None
+            if widget is not None:
+                widget.setVisible(checked)
+
+    box.toggled.connect(_toggle)
+    return box, inner
+
+
+class SectionPanel(QWidget):
+    """Ortak taban: değişiklik sinyali + ``load``/``collect``."""
+
+    changed = Signal()
+    status = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._loading = False
+
+    def load(self, project: Project, index: int = 0) -> None:   # noqa: B027
+        """UI'yı projeden doldur (alt sınıflar uygular)."""
+
+    def collect(self, spec: VideoSpec) -> None:               # noqa: B027
+        """UI değerlerini spec'e yaz (alt sınıflar uygular)."""
+
+    def _emit(self, *_args) -> None:
+        if not self._loading:
+            self.changed.emit()
+
+
+# --------------------------------------------------------------------------- #
+# 1) İçerik
+# --------------------------------------------------------------------------- #
+class ContentPanel(SectionPanel):
+    request_quran = Signal()
+    request_metadata = Signal()
+    request_prompts = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("İçerik", "Videonun metni ve süresi.")
+
+        box = QGroupBox("Video metni")
+        f = form()
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("Örn. İnşirah Suresi")
+        self.subtitle_edit = QLineEdit()
+        self.subtitle_edit.setPlaceholderText("Örn. (94. Sure)")
+        self.body_edit = QPlainTextEdit()
+        self.body_edit.setPlaceholderText("Her satır ayrı yazılır…")
+        self.body_edit.setMinimumHeight(170)
+        f.addRow("Başlık", self.title_edit)
+        f.addRow("Alt başlık", self.subtitle_edit)
+        f.addRow("Metin", self.body_edit)
+        dur_row = QHBoxLayout()
+        dur_row.setContentsMargins(0, 0, 0, 0)
+        self.duration_slider = QSlider(Qt.Horizontal)
+        self.duration_slider.setRange(15, 20)
+        self.duration_slider.setTickPosition(QSlider.TicksBelow)
+        self.duration_slider.setTickInterval(1)
+        self.duration_label = QLabel("17 sn")
+        self.duration_label.setMinimumWidth(46)
+        dur_row.addWidget(self.duration_slider, 1)
+        dur_row.addWidget(self.duration_label)
+        dur_widget = QWidget()
+        dur_widget.setLayout(dur_row)
+        f.addRow("Süre", dur_widget)
+        box.setLayout(f)
+        layout.addWidget(box)
+
+        self.btn_quran = button("Sure/ayet getir…", tooltip="api.alquran.cloud (anahtarsız)")
+        self.btn_quran.clicked.connect(self.request_quran)
+        quran_row = QHBoxLayout()
+        quran_row.setContentsMargins(0, 0, 0, 0)
+        quran_row.addWidget(self.btn_quran)
+        quran_row.addWidget(hint("Kutsal metin yalnızca API'den alınır, yapay zekâ yazmaz."), 1)
+        layout.addLayout(quran_row)
+
+        meta = QGroupBox("Yayın metni (.txt)")
+        mf = form()
+        self.meta_title = QLineEdit()
+        self.meta_title.setPlaceholderText("YouTube başlığı (boşsa video başlığı)")
+        self.meta_desc = QPlainTextEdit()
+        self.meta_desc.setFixedHeight(64)
+        self.meta_tags = QLineEdit()
+        self.meta_tags.setPlaceholderText("#shorts #ayet #inşirah")
+        mf.addRow("Başlık", self.meta_title)
+        mf.addRow("Açıklama", self.meta_desc)
+        mf.addRow("Hashtag", self.meta_tags)
+        meta.setLayout(mf)
+        layout.addWidget(meta)
+
+        gem = QGroupBox("Gemini (opsiyonel)")
+        gv = QVBoxLayout(gem)
+        gv.setContentsMargins(10, 12, 10, 8)
+        gv.setSpacing(8)
+        self.btn_gemini = button("Başlık/açıklama öner")
+        self.btn_gemini.clicked.connect(self.request_metadata)
+        self.btn_bg_variants = button("Prompt varyasyonu")
+        self.btn_bg_variants.clicked.connect(self.request_prompts)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.btn_gemini)
+        buttons.addWidget(self.btn_bg_variants)
+        buttons.addStretch(1)
+        gv.addLayout(buttons)
+        gv.addWidget(hint("Ücretsiz anahtar; kota dolarsa diğer model denetilir."))
+        layout.addWidget(gem)
+        layout.addStretch(1)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll_wrap(page))
+
+        self.title_edit.textEdited.connect(self._emit)
+        self.subtitle_edit.textEdited.connect(self._emit)
+        self.body_edit.textChanged.connect(self._emit)
+        self.meta_title.textEdited.connect(self._emit)
+        self.meta_desc.textChanged.connect(self._emit)
+        self.meta_tags.textEdited.connect(self._emit)
+        self.duration_slider.valueChanged.connect(self._on_duration)
+
+    def _on_duration(self, value: int) -> None:
+        self.duration_label.setText(f"{value} sn")
+        self._emit()
+
+    def load(self, project: Project, index: int = 0) -> None:
+        spec = project.items[index] if project.items else VideoSpec()
+        self._loading = True
+        try:
+            self.title_edit.setText(spec.text.title)
+            self.subtitle_edit.setText(spec.text.subtitle)
+            self.body_edit.setPlainText(spec.text.body)
+            self.duration_slider.setValue(int(round(spec.duration)))
+            self.duration_label.setText(f"{spec.duration:.0f} sn")
+            self.meta_title.setText(spec.overlay.title)
+            self.meta_desc.setPlainText(spec.overlay.description)
+            self.meta_tags.setText(" ".join(spec.overlay.hashtags or []))
+        finally:
+            self._loading = False
+
+    def collect(self, spec: VideoSpec) -> None:
+        spec.text.title = self.title_edit.text()
+        spec.text.subtitle = self.subtitle_edit.text()
+        spec.text.body = self.body_edit.toPlainText()
+        spec.duration = float(self.duration_slider.value())
+        spec.overlay.title = self.meta_title.text()
+        spec.overlay.description = self.meta_desc.toPlainText()
+        spec.overlay.hashtags = [t for t in self.meta_tags.text().replace(",", " ").split() if t]
+
+
+# --------------------------------------------------------------------------- #
+# 2) Görünüm
+# --------------------------------------------------------------------------- #
+class LookPanel(SectionPanel):
+    """Arka plan + hareket + yazı stili + güvenli alan + hizalama."""
+
+    request_generate = Signal()
+    request_pick_image = Signal()
+    request_refresh_gallery = Signal()
+    request_use_gallery = Signal()
+    request_delete_gallery = Signal()
+    request_restore_prompt = Signal()
+    request_detect_points = Signal()
+    image_dropped = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        page, layout = page_layout("Görünüm", "Arka plan, hareket ve yazı biçimi.")
+
+        # --- Arka plan ---
+        bg_box = QGroupBox("Arka plan")
+        bf = form()
+        self.mode_ai = QRadioButton("Yapay zekâ (Cloudflare)")
+        self.mode_image = QRadioButton("Kendi görselim")
+        self.mode_proc = QRadioButton("Prosedürel (internetsiz)")
+        modes = QVBoxLayout()
+        modes.setContentsMargins(0, 0, 0, 0)
+        modes.setSpacing(4)
+        for radio in (self.mode_ai, self.mode_image, self.mode_proc):
+            modes.addWidget(radio)
+        bf.addRow("Mod", self._wrap_layout(modes))
+
+        self.prompt_edit = QPlainTextEdit()
+        self.prompt_edit.setFixedHeight(66)
+        self.prompt_edit.setPlaceholderText("Arka plan promptu (İngilizce daha iyi sonuç verir)")
+        bf.addRow("Prompt", self.prompt_edit)
+
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("Kemer (archway)", "archway")
+        self.preset_combo.addItem("Fenerler (lanterns)", "lanterns")
+        self.preset_combo.addItem("Gece (night)", "night")
+        bf.addRow("Sahne", self.preset_combo)
+
+        self.seed_spin = QSpinBox()
+        self.seed_spin.setRange(0, 999999)
+        bf.addRow("Tohum", self.seed_spin)
+
+        self.fit_combo = QComboBox()
+        self.fit_combo.addItem("Doldur (kırp, sürükleyerek konumlandır)", "fill")
+        self.fit_combo.addItem("Blur'lı genişlet", "blur")
+        bf.addRow("Görsel yerleşimi", self.fit_combo)
+
+        gen_row = QHBoxLayout()
+        gen_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_generate = button("Arka planı üret", accent=True)
+        self.btn_generate.clicked.connect(self.request_generate)
+        self.btn_pick_image = button("Görsel seç…")
+        self.btn_pick_image.clicked.connect(self.request_pick_image)
+        gen_row.addWidget(self.btn_generate)
+        gen_row.addWidget(self.btn_pick_image)
+        gen_row.addStretch(1)
+        bf.addRow(self._wrap_layout(gen_row))
+        self.image_label = QLabel("—")
+        self.image_label.setProperty("role", "hint")
+        self.image_label.setWordWrap(True)
+        bf.addRow("Seçili görsel", self.image_label)
+        bf.addRow(hint("Görseli buraya sürükleyip bırakabilir veya panodan "
+                       "yapıştırabilirsiniz (Ctrl+V)."))
+        bg_box.setLayout(bf)
+        layout.addWidget(bg_box)
+
+        # --- Hareket ---
+        motion_box = QGroupBox("Hareket ve efektler")
+        mf = form()
+        self.motion_check = QCheckBox("Ken Burns (çok yavaş zoom)")
+        mf.addRow(self.motion_check)
+        self.zoom_end = QDoubleSpinBox()
+        self.zoom_end.setRange(1.0, 1.4)
+        self.zoom_end.setSingleStep(0.01)
+        self.zoom_end.setDecimals(2)
+        mf.addRow("Zoom bitişi", self.zoom_end)
+        self.pan_y = QDoubleSpinBox()
+        self.pan_y.setRange(-0.03, 0.03)
+        self.pan_y.setSingleStep(0.002)
+        self.pan_y.setDecimals(3)
+        mf.addRow("Dikey kayma", self.pan_y)
+        self.particles = QSpinBox()
+        self.particles.setRange(0, 200)
+        mf.addRow("Toz parçacığı", self.particles)
+        motion_box.setLayout(mf)
+        layout.addWidget(motion_box)
+
+        # --- Yazı biçimi ---
+        text_box = QGroupBox("Yazı")
+        tf = form()
+        self.font_combo = QComboBox()
+        for family in FONT_FAMILIES:
+            self.font_combo.addItem(family, family)
+        tf.addRow("Font", self.font_combo)
+        self.weight_combo = QComboBox()
+        self.weight_combo.addItem("Normal", "regular")
+        self.weight_combo.addItem("Orta", "medium")
+        self.weight_combo.addItem("Yarı kalın", "semibold")
+        self.weight_combo.addItem("İtalik", "italic")
+        tf.addRow("Ağırlık", self.weight_combo)
+        self.body_size = QSpinBox()
+        self.body_size.setRange(20, 120)
+        tf.addRow("Metin boyutu", self.body_size)
+        self.align_combo = QComboBox()
+        for label, key in (("Sol", "left"), ("Orta", "center"), ("Sağ", "right")):
+            self.align_combo.addItem(label, key)
+        tf.addRow("Hizalama", self.align_combo)
+        self.position_combo = QComboBox()
+        for label, key in (("Sağ", "right"), ("Orta", "center"), ("Sol", "left")):
+            self.position_combo.addItem(label, key)
+        tf.addRow("Konum ön ayarı", self.position_combo)
+        self.safe_area_check = QCheckBox("Güvenli alan göster (Shorts arayüz taşması)")
+        tf.addRow(self.safe_area_check)
+        self.reset_position_btn = button("Konumu ortala")
+        self.reset_position_btn.clicked.connect(self._center_text)
+        tf.addRow(self.reset_position_btn)
+        text_box.setLayout(tf)
+        layout.addWidget(text_box)
+
+        # --- Gelişmiş ---
+        adv, adv_layout = advanced_box("Gelişmiş")
+        self.zoom_start = QDoubleSpinBox()
+        self.zoom_start.setRange(1.0, 1.4)
+        self.zoom_start.setSingleStep(0.01)
+        self.zoom_start.setDecimals(2)
+        self.pan_x = QDoubleSpinBox()
+        self.pan_x.setRange(-0.03, 0.03)
+        self.pan_x.setSingleStep(0.002)
+        self.pan_x.setDecimals(3)
+        self.glow_strength = QDoubleSpinBox()
+        self.glow_strength.setRange(0.0, 2.0)
+        self.glow_strength.setSingleStep(0.1)
+        advf = form()
+        advf.addRow("Zoom başlangıcı", self.zoom_start)
+        advf.addRow("Yatay kayma", self.pan_x)
+        advf.addRow("Işıma gücü", self.glow_strength)
+        adv_layout.addLayout(advf)
+        self.show_points_check = QCheckBox("Noktaları göster (hata ayıklama)")
+        adv_layout.addWidget(self.show_points_check)
+        self.btn_detect_points = button("Işık noktalarını yeniden bul")
+        self.btn_detect_points.clicked.connect(self.request_detect_points)
+        adv_layout.addWidget(self.btn_detect_points)
+        adv_layout.addWidget(hint("Fener/ışık noktaları arka plandan otomatik bulunur; "
+                                 "işaretlemeniz gerekmez."))
+        layout.addWidget(adv)
+        layout.addStretch(1)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll_wrap(page))
+
+        self._connect()
+
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _wrap_layout(layout) -> QWidget:
+        widget = QWidget()
+        layout.setContentsMargins(0, 0, 0, 0)
+        widget.setLayout(layout)
+        return widget
+
+    def _connect(self) -> None:
+        for radio in (self.mode_ai, self.mode_image, self.mode_proc):
+            radio.toggled.connect(self._emit)
+        self.prompt_edit.textChanged.connect(self._emit)
+        self.preset_combo.currentIndexChanged.connect(self._emit)
+        self.seed_spin.valueChanged.connect(self._emit)
+        self.fit_combo.currentIndexChanged.connect(self._emit)
+        self.motion_check.toggled.connect(self._emit)
+        self.zoom_end.valueChanged.connect(self._emit)
+        self.zoom_start.valueChanged.connect(self._emit)
+        self.pan_x.valueChanged.connect(self._emit)
+        self.pan_y.valueChanged.connect(self._emit)
+        self.particles.valueChanged.connect(self._emit)
+        self.glow_strength.valueChanged.connect(self._emit)
+        self.font_combo.currentIndexChanged.connect(self._emit)
+        self.weight_combo.currentIndexChanged.connect(self._emit)
+        self.body_size.valueChanged.connect(self._emit)
+        self.align_combo.currentIndexChanged.connect(self._emit)
+        self.position_combo.currentIndexChanged.connect(self._emit)
+        self.safe_area_check.toggled.connect(self._emit)
+
+    def _center_text(self) -> None:
+        self.position_combo.setCurrentIndex(self.position_combo.findData("center"))
+        self.text_centered = True
+        self._emit()
+
+    # ------------------------------------------------------------------ #
+    def set_gallery(self, assets: list) -> None:
+        self._gallery = list(assets or [])
+
+    def load(self, project: Project, index: int = 0) -> None:
+        spec = project.items[index] if project.items else VideoSpec()
+        self._loading = True
+        try:
+            bg = spec.background
+            self.mode_ai.setChecked(bg.mode == "ai")
+            self.mode_image.setChecked(bg.mode == "image")
+            self.mode_proc.setChecked(bg.mode not in ("ai", "image"))
+            self.prompt_edit.setPlainText(bg.prompt)
+            idx = self.preset_combo.findData(bg.procedural_preset)
+            self.preset_combo.setCurrentIndex(max(0, idx))
+            self.seed_spin.setValue(int(bg.seed))
+            self.fit_combo.setCurrentIndex(max(0, self.fit_combo.findData(bg.fit_mode)))
+            self.image_label.setText(Path(bg.image_path).name if bg.image_path else "—")
+            motion = spec.motion
+            self.motion_check.setChecked(motion.enabled)
+            self.zoom_start.setValue(float(motion.zoom_start))
+            self.zoom_end.setValue(float(motion.zoom_end))
+            self.pan_x.setValue(float(motion.pan_x))
+            self.pan_y.setValue(float(motion.pan_y))
+            self.particles.setValue(int(motion.particles))
+            self.glow_strength.setValue(float(motion.glow_strength))
+            text = spec.text
+            self.font_combo.setCurrentIndex(max(0, self.font_combo.findData(text.font_family)))
+            self.weight_combo.setCurrentIndex(max(0, self.weight_combo.findData(text.font_weight)))
+            self.body_size.setValue(int(text.body_size))
+            self.align_combo.setCurrentIndex(max(0, self.align_combo.findData(text.align)))
+            self.position_combo.setCurrentIndex(
+                max(0, self.position_combo.findData(text.position)))
+            self.safe_area_check.setChecked(bool(text.safe_area))
+        finally:
+            self._loading = False
+
+    def collect(self, spec: VideoSpec) -> None:
+        bg = spec.background
+        if self.mode_ai.isChecked():
+            bg.mode = "ai"
+        elif self.mode_image.isChecked():
+            bg.mode = "image"
+        else:
+            bg.mode = "procedural"
+        bg.prompt = self.prompt_edit.toPlainText()
+        bg.procedural_preset = self.preset_combo.currentData() or "archway"
+        bg.seed = int(self.seed_spin.value())
+        bg.fit_mode = self.fit_combo.currentData() or "fill"
+        m = spec.motion
+        m.enabled = self.motion_check.isChecked()
+        m.zoom_start = float(self.zoom_start.value())
+        m.zoom_end = float(self.zoom_end.value())
+        m.pan_x = float(self.pan_x.value())
+        m.pan_y = float(self.pan_y.value())
+        m.particles = int(self.particles.value())
+        m.glow_strength = float(self.glow_strength.value())
+        spec.text.font_family = self.font_combo.currentData() or "EB Garamond"
+        spec.text.font_weight = self.weight_combo.currentData() or "regular"
+        spec.text.body_size = int(self.body_size.value())
+        spec.text.align = self.align_combo.currentData() or "center"
+        spec.text.position = self.position_combo.currentData() or "right"
+        spec.text.safe_area = self.safe_area_check.isChecked()
+        if getattr(self, "text_centered", False):
+            spec.text.offset_x = 0.5
+            spec.text.offset_y = 0.5
+
+    # sürükle-bırak: görseli doğrudan arka plan yap
+    def dragEnterEvent(self, event) -> None:      # noqa: N802
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.toLocalFile().lower().endswith((".png", ".jpg", ".jpeg", ".webp",
+                                                       ".bmp")):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:           # noqa: N802
+        for url in event.mimeData().urls():
+            path = url.toLocalFile()
+            if path:
+                self.image_dropped.emit(path)
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+
+# --------------------------------------------------------------------------- #
+# 3) Müzik
+# --------------------------------------------------------------------------- #
+class MusicPanel(SectionPanel):
+    request_generate = Signal()
+    request_ai_generate = Signal()
+    request_import = Signal()
+    request_delete = Signal()
+    request_use_selected = Signal()
+    toggle_playback = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("Müzik", "Çok alçak seviyede, sözsüz, telifsiz.")
+
+        mode_box = QGroupBox("Kaynak")
+        mf = form()
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Yerleşik üretici (internetsiz)", "builtin")
+        self.mode_combo.addItem("Yapay zekâ — Lyria (deneysel)", "ai")
+        self.mode_combo.addItem("Kütüphane / kendi dosyam", "library")
+        self.mode_combo.addItem("Müzik yok", "none")
+        mf.addRow("Mod", self.mode_combo)
+        self.mode_hint = hint("")
+        mf.addRow(self.mode_hint)
+        mode_box.setLayout(mf)
+        layout.addWidget(mode_box)
+
+        # yerleşik
+        self.builtin_box = QGroupBox("Yerleşik üretici")
+        bf = form()
+        self.maqam_combo = QComboBox()
+        self.base_combo = QComboBox()
+        self.mood_combo = QComboBox()
+        bf.addRow("Makam", self.maqam_combo)
+        bf.addRow("Karar", self.base_combo)
+        bf.addRow("Duygu", self.mood_combo)
+        seed_row = QHBoxLayout()
+        seed_row.setContentsMargins(0, 0, 0, 0)
+        self.seed_spin = QSpinBox()
+        self.seed_spin.setRange(0, 999999)
+        seed_rand = button("Rastgele")
+        seed_rand.clicked.connect(self._random_seed)
+        seed_row.addWidget(self.seed_spin, 1)
+        seed_row.addWidget(seed_rand)
+        bf.addRow("Tohum", self._wrap_layout(seed_row))
+        self.percussion_check = QCheckBox("Hafif def/bendir (~50–60 BPM)")
+        bf.addRow(self.percussion_check)
+        self.btn_generate = button("Müzik üret", accent=True)
+        self.btn_generate.clicked.connect(self.request_generate)
+        bf.addRow(self.btn_generate)
+        bf.addRow(hint("6 makam, cent tabanlı (dörtte bir sesler korunur). "
+                       "Aynı tohum aynı müziği verir."))
+        self.builtin_box.setLayout(bf)
+        layout.addWidget(self.builtin_box)
+
+        # Lyria
+        self.ai_box = QGroupBox("Lyria RealTime (deneysel)")
+        af = QVBoxLayout(self.ai_box)
+        af.setContentsMargins(10, 12, 10, 8)
+        self.lyria_prompt = QPlainTextEdit()
+        self.lyria_prompt.setFixedHeight(66)
+        self.lyria_prompt.setPlainText("sufi ney, ambient, meditative, instrumental, "
+                                       "no vocals, slow, reverb")
+        af.addWidget(self.lyria_prompt)
+        self.lyria_note = hint("")
+        af.addWidget(self.lyria_note)
+        self.btn_ai = button("Yapay zekâ müziği üret")
+        self.btn_ai.clicked.connect(self.request_ai_generate)
+        af.addWidget(self.btn_ai)
+        layout.addWidget(self.ai_box)
+
+        # kütüphane
+        self.library_box = QGroupBox("Kütüphane")
+        lv = QVBoxLayout(self.library_box)
+        lv.setContentsMargins(10, 12, 10, 8)
+        self.track_list = QListWidget()
+        self.track_list.setMinimumHeight(130)
+        self.track_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        lv.addWidget(self.track_list)
+        lib_row = QGridLayout()
+        lib_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_use = button("Bu müziği kullan")
+        self.btn_use.clicked.connect(self.request_use_selected)
+        self.btn_import = button("Dosyadan ekle…")
+        self.btn_import.clicked.connect(self.request_import)
+        self.btn_delete = button("Sil")
+        self.btn_delete.setProperty("danger", True)
+        self.btn_delete.clicked.connect(self.request_delete)
+        lib_row.addWidget(self.btn_use, 0, 0, 1, 2)
+        lib_row.addWidget(self.btn_import, 1, 0)
+        lib_row.addWidget(self.btn_delete, 1, 1)
+        lv.addLayout(lib_row)
+        lv.addWidget(hint("Kendi müziğinizde telif sorumluluğu size aittir. "
+                          "Süre video süresine kırpılır/döngüye alınır, dikiş duyulmaz."))
+        layout.addWidget(self.library_box)
+
+        # çalar (ortak bileşen — ana pencere yerleştirir)
+        player_box = QGroupBox("Ön dinleme")
+        self.player_slot = QVBoxLayout(player_box)
+        self.player_slot.setContentsMargins(10, 12, 10, 8)
+        self.player_slot.setSpacing(6)
+        layout.addWidget(player_box)
+
+        # ses düzeyi
+        vol_box = QGroupBox("Seviye")
+        vf = form()
+        vol_row = QHBoxLayout()
+        vol_row.setContentsMargins(0, 0, 0, 0)
+        self.volume_slider = QSlider(Qt.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_label = QLabel("22%")
+        self.volume_label.setMinimumWidth(42)
+        vol_row.addWidget(self.volume_slider, 1)
+        vol_row.addWidget(self.volume_label)
+        vf.addRow("Müzik", self._wrap_layout(vol_row))
+        vf.addRow(hint("Varsayılan çok alçak: yazıyı ve atmosferi bastırmaz. "
+                       "1 sn fade-in / 1,5 sn fade-out."))
+        vol_box.setLayout(vf)
+        layout.addWidget(vol_box)
+        layout.addStretch(1)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll_wrap(page))
+
+        self.mode_combo.currentIndexChanged.connect(self._on_mode)
+        self.mode_combo.currentIndexChanged.connect(self._emit)
+        self.maqam_combo.currentIndexChanged.connect(self._emit)
+        self.base_combo.currentIndexChanged.connect(self._emit)
+        self.mood_combo.currentIndexChanged.connect(self._emit)
+        self.seed_spin.valueChanged.connect(self._emit)
+        self.percussion_check.toggled.connect(self._emit)
+        self.lyria_prompt.textChanged.connect(self._emit)
+        self.volume_slider.valueChanged.connect(self._on_volume)
+
+    @staticmethod
+    def _wrap_layout(layout) -> QWidget:
+        widget = QWidget()
+        layout.setContentsMargins(0, 0, 0, 0)
+        widget.setLayout(layout)
+        return widget
+
+    def set_player_widget(self, widget: QWidget) -> None:
+        """Ortak çalar bileşenini yerleştirir (oynat/durdur, süre, ilerleme)."""
+        self.player_slot.addWidget(widget)
+
+    def _random_seed(self) -> None:
+        self.seed_spin.setValue(int(np.random.randint(0, 999999)))
+
+    def _on_volume(self, value: int) -> None:
+        self.volume_label.setText(f"{value}%")
+        self._emit()
+
+    def _on_mode(self, *_args) -> None:
+        mode = self.mode_combo.currentData() or "builtin"
+        self.builtin_box.setVisible(mode == "builtin")
+        self.ai_box.setVisible(mode == "ai")
+        self.library_box.setVisible(mode in ("library", "builtin", "ai"))
+        hints = {
+            "builtin": "Ücretsiz, internetsiz, sözsüz — varsayılan.",
+            "ai": "Deneysel: mevcut Gemini anahtarı. Erişim yoksa yerleşik üreticiye düşer.",
+            "library": "Kütüphaneden seçin veya kendi dosyanızı ekleyin.",
+            "none": "Video sessiz üretilir.",
+        }
+        self.mode_hint.setText(hints.get(mode, ""))
+
+    # ------------------------------------------------------------------ #
+    def set_library(self, labels: list[tuple[str, str]]) -> None:   # (id, metin)
+        self.track_list.clear()
+        for track_id, text in labels:
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, track_id)
+            self.track_list.addItem(item)
+
+    def selected_track_id(self) -> str:
+        item = self.track_list.currentItem()
+        return item.data(Qt.UserRole) if item else ""
+
+    def load(self, project: Project, index: int = 0) -> None:
+        from ..core.music_model import BASE_NOTE_LABELS, MAQAM_CHOICES, MOODS, MUSIC_MODES
+
+        spec = project.items[index] if project.items else VideoSpec()
+        music = spec.music
+        self._loading = True
+        try:
+            if self.maqam_combo.count() == 0:
+                for key, name in MAQAM_CHOICES.items():
+                    self.maqam_combo.addItem(name, key)
+                for key, label in BASE_NOTE_LABELS.items():
+                    self.base_combo.addItem(label, key)
+                for key, meta in MOODS.items():
+                    self.mood_combo.addItem(meta.get("label", key), key)
+            self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(
+                music.mode if music.mode in MUSIC_MODES else "builtin")))
+            self.maqam_combo.setCurrentIndex(max(0, self.maqam_combo.findData(music.maqam)))
+            self.base_combo.setCurrentIndex(max(0, self.base_combo.findData(music.base_note)))
+            self.mood_combo.setCurrentIndex(max(0, self.mood_combo.findData(music.mood)))
+            self.seed_spin.setValue(int(music.seed))
+            self.percussion_check.setChecked(bool(music.percussion))
+            self.volume_slider.setValue(int(round(music.volume * 100)))
+            self.volume_label.setText(f"{int(round(music.volume * 100))}%")
+            self._on_mode()
+        finally:
+            self._loading = False
+
+    def collect(self, spec: VideoSpec) -> None:
+        music = spec.music
+        music.mode = self.mode_combo.currentData() or "builtin"
+        if self.maqam_combo.count():
+            music.maqam = self.maqam_combo.currentData() or music.maqam
+            music.base_note = self.base_combo.currentData() or music.base_note
+            music.mood = self.mood_combo.currentData() or music.mood
+        music.seed = int(self.seed_spin.value())
+        music.percussion = self.percussion_check.isChecked()
+        music.volume = self.volume_slider.value() / 100.0
+
+
+# --------------------------------------------------------------------------- #
+# 4) Taslaklar
+# --------------------------------------------------------------------------- #
+class DraftsPanel(SectionPanel):
+    open_requested = Signal(str)
+    delete_requested = Signal(str)
+    rename_requested = Signal(str, str)
+    duplicate_requested = Signal(str)
+    new_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("Taslaklar", "Her proje otomatik kaydedilir.")
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        self.btn_new = button("+  Yeni taslak", accent=True)
+        self.btn_new.clicked.connect(self.new_requested)
+        top.addWidget(self.btn_new)
+        top.addStretch(1)
+        layout.addLayout(top)
+
+        self.list = QListWidget()
+        self.list.setAlternatingRowColors(False)
+        self.list.setSpacing(3)
+        self.list.itemDoubleClicked.connect(self._open_current)
+        layout.addWidget(self.list, 1)
+
+        actions = QGridLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.btn_open = button("Aç")
+        self.btn_open.clicked.connect(self._open_current)
+        self.btn_dup = button("Çoğalt")
+        self.btn_dup.clicked.connect(self._duplicate_current)
+        self.btn_rename = button("Yeniden adlandır")
+        self.btn_rename.clicked.connect(self._rename_current)
+        self.btn_delete = button("Sil")
+        self.btn_delete.setProperty("danger", True)
+        self.btn_delete.clicked.connect(self._delete_current)
+        actions.addWidget(self.btn_open, 0, 0)
+        actions.addWidget(self.btn_dup, 0, 1)
+        actions.addWidget(self.btn_rename, 1, 0)
+        actions.addWidget(self.btn_delete, 1, 1)
+        layout.addLayout(actions)
+        layout.addWidget(hint("Çift tık: aç. “Tamamlandı” etiketi render bitince eklenir."))
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(page)
+
+    # ------------------------------------------------------------------ #
+    def set_drafts(self, drafts: list) -> None:
+        current = self.selected_id()
+        self.list.clear()
+        for info in drafts:
+            item = QListWidgetItem()
+            sub = info.subtitle()
+            item.setText(f"{info.title}\n{sub}")
+            item.setData(Qt.UserRole, info.id)
+            item.setToolTip(f"{info.title}\n{sub}")
+            item.setSizeHint(item.sizeHint().expandedTo(QCoreSize(0, 52)))
+            self.list.addItem(item)
+            if info.id == current:
+                self.list.setCurrentItem(item)
+
+    def selected_id(self) -> str:
+        item = self.list.currentItem()
+        return item.data(Qt.UserRole) if item else ""
+
+    def _open_current(self, *_args) -> None:
+        draft_id = self.selected_id()
+        if draft_id:
+            self.open_requested.emit(draft_id)
+
+    def _duplicate_current(self) -> None:
+        draft_id = self.selected_id()
+        if draft_id:
+            self.duplicate_requested.emit(draft_id)
+
+    def _rename_current(self) -> None:
+        draft_id = self.selected_id()
+        if not draft_id:
+            return
+        from PySide6.QtWidgets import QInputDialog
+
+        item = self.list.currentItem()
+        current = item.text().splitlines()[0] if item else ""
+        title, ok = QInputDialog.getText(self, "Yeniden adlandır", "Yeni ad:", text=current)
+        if ok and title.strip():
+            self.rename_requested.emit(draft_id, title.strip())
+
+    def _delete_current(self) -> None:
+        draft_id = self.selected_id()
+        if not draft_id:
+            return
+        if QMessageBox.question(self, "Taslağı sil", "Bu taslak kalıcı olarak silinsin mi?",
+                                QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.delete_requested.emit(draft_id)
+
+
+# --------------------------------------------------------------------------- #
+# 5) Şablonlar
+# --------------------------------------------------------------------------- #
+class TemplatesPanel(SectionPanel):
+    apply_requested = Signal(str)      # "builtin" veya dosya yolu
+    export_requested = Signal()
+    import_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("Şablonlar",
+                                   "Görünümü tek dosya (.mstemplate) olarak taşıyın. "
+                                   "Metin değişmez.")
+        top = QGridLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        self.btn_export = button("Dışa aktar…", accent=True)
+        self.btn_export.clicked.connect(self.export_requested)
+        self.btn_import = button("İçe aktar…")
+        self.btn_import.clicked.connect(self.import_requested)
+        top.addWidget(self.btn_export, 0, 0)
+        top.addWidget(self.btn_import, 0, 1)
+        layout.addLayout(top)
+
+        self.list = QListWidget()
+        self.list.setMinimumHeight(220)
+        self.list.itemDoubleClicked.connect(self._apply_selected)
+        layout.addWidget(self.list, 1)
+        self.btn_apply = button("Şablonu uygula", accent=True)
+        self.btn_apply.clicked.connect(self._apply_selected)
+        layout.addWidget(self.btn_apply)
+        layout.addWidget(hint("Şablon; yazı stili/konumu, hareket, müzik ve efektleri "
+                              "uygular. Metniniz ve süresi korunur."))
+        layout.addStretch(0)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(page)
+
+    def set_templates(self, entries: list[tuple[str, str]]) -> None:  # (anahtar, etiket)
+        self.list.clear()
+        for key, label in entries:
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, key)
+            self.list.addItem(item)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+
+    def _apply_selected(self, *_args) -> None:
+        item = self.list.currentItem()
+        if item:
+            self.apply_requested.emit(item.data(Qt.UserRole))
+
+
+# --------------------------------------------------------------------------- #
+# 6) Ayarlar
+# --------------------------------------------------------------------------- #
+class SettingsPanel(SectionPanel):
+    open_dialogs = Signal()
+    open_logs = Signal()
+    open_data = Signal()
+    open_about = Signal()
+    check_audio = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("Ayarlar", "API anahtarları, klasörler, tanılama.")
+
+        api = QGroupBox("API anahtarları (opsiyonel, ücretsiz)")
+        av = QVBoxLayout(api)
+        av.setContentsMargins(10, 12, 10, 8)
+        self.keys_label = QLabel("—")
+        self.keys_label.setWordWrap(True)
+        self.keys_label.setProperty("role", "hint")
+        av.addWidget(self.keys_label)
+        self.btn_keys = button("Anahtarları ve modeli düzenle…", accent=True)
+        self.btn_keys.clicked.connect(self.open_dialogs)
+        av.addWidget(self.btn_keys)
+        layout.addWidget(api)
+
+        folders = QGroupBox("Klasörler")
+        fv = QVBoxLayout(folders)
+        fv.setContentsMargins(10, 12, 10, 8)
+        self.paths_label = QLabel("—")
+        self.paths_label.setWordWrap(True)
+        self.paths_label.setProperty("role", "hint")
+        self.paths_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        fv.addWidget(self.paths_label)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        self.btn_data = button("Veri klasörü")
+        self.btn_data.clicked.connect(self.open_data)
+        self.btn_logs = button("Günlükler")
+        self.btn_logs.clicked.connect(self.open_logs)
+        row.addWidget(self.btn_data)
+        row.addWidget(self.btn_logs)
+        row.addStretch(1)
+        fv.addLayout(row)
+        layout.addWidget(folders)
+
+        diag = QGroupBox("Tanılama")
+        dv = QVBoxLayout(diag)
+        dv.setContentsMargins(10, 12, 10, 8)
+        self.audio_label = QLabel("Ses: —")
+        self.audio_label.setWordWrap(True)
+        self.audio_label.setProperty("role", "hint")
+        dv.addWidget(self.audio_label)
+        self.btn_audio = button("Ses oynatıcıyı sına")
+        self.btn_audio.clicked.connect(self.check_audio)
+        dv.addWidget(self.btn_audio)
+        self.btn_about = button("Hakkında")
+        self.btn_about.clicked.connect(self.open_about)
+        dv.addWidget(self.btn_about)
+        layout.addWidget(diag)
+        layout.addStretch(1)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll_wrap(page))
+
+    def set_summary(self, keys: str, paths: str, audio: str) -> None:
+        self.keys_label.setText(keys)
+        self.paths_label.setText(paths)
+        self.audio_label.setText(audio)
+
+
+__all__ = ["ContentPanel", "LookPanel", "MusicPanel", "DraftsPanel", "TemplatesPanel",
+           "SettingsPanel", "SectionPanel", "hint", "caption", "button", "form",
+           "page_layout", "advanced_box", "scroll_wrap", "theme"]

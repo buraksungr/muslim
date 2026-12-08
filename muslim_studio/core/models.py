@@ -118,6 +118,11 @@ class BackgroundSpec:
     image_path: str = ""              # image modu veya seçilmiş arka plan
     prompt: str = DEFAULT_BACKGROUND_PROMPT
     procedural_preset: str = "archway"  # archway | lanterns | night
+    #: Kare/yatay görseller için: "fill" (kırp, konumlandır) | "blur" (blur'lı genişlet)
+    fit_mode: str = "fill"
+    #: "fill" modunda görselin odak noktası (0..1, varsayılan ortada)
+    focus_x: float = 0.5
+    focus_y: float = 0.5
     glow_points: list = field(default_factory=list)  # [[x, y], ...] normalize 0..1
     seed: int = 0
 
@@ -126,6 +131,10 @@ class BackgroundSpec:
             self.mode = "procedural"
         if self.procedural_preset not in {"archway", "lanterns", "night"}:
             self.procedural_preset = "archway"
+        if self.fit_mode not in {"fill", "blur"}:
+            self.fit_mode = "fill"
+        self.focus_x = _clamp(self.focus_x, 0.0, 1.0)
+        self.focus_y = _clamp(self.focus_y, 0.0, 1.0)
         cleaned = []
         for point in self.glow_points or []:
             try:
@@ -180,8 +189,12 @@ class TextSpec:
     title_size: int = 74
     subtitle_size: int = 44
     body_size: int = 52
-    position: str = "right"         # right | center | left
+    position: str = "right"         # right | center | left (hızlı ön ayar)
     align: str = "center"           # left | center | right
+    #: Serbest konum (0..1). Boşsa ``position`` ön ayarı kullanılır. Kaydırınca dolar.
+    offset_x: float = -1.0          # -1 → kullanılmıyor (ön ayar)
+    offset_y: float = 0.5           # dikey merkez (0..1)
+    safe_area: bool = False         # YouTube Shorts arayüz taşma alanı göstergesi
     font_family: str = "EB Garamond"
     font_weight: str = "regular"
     line_spacing: float = 1.42
@@ -210,6 +223,8 @@ class TextSpec:
         self.body_size = int(_clamp(self.body_size, 20, 120))
         self.line_spacing = _clamp(self.line_spacing, 1.0, 2.2)
         self.panel_strength = _clamp(self.panel_strength, 0.0, 0.95)
+        self.offset_x = _clamp(self.offset_x, -1.0, 1.0)
+        self.offset_y = _clamp(self.offset_y, 0.0, 1.0)
         self.done_ratio = _clamp(self.done_ratio, 0.3, 0.95)
         self.char_fade = _clamp(self.char_fade, 0.05, 1.0)
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", self.color or ""):
@@ -364,6 +379,17 @@ class Project:
             encoding="utf-8",
         )
         return path
+
+    @classmethod
+    def from_dict(cls, data: dict | list | None) -> "Project":
+        """Sözlükten/JSON'dan proje kurar (şema toleranslı)."""
+        if isinstance(data, list):
+            data = {"name": "Proje", "items": data}
+        data = data or {}
+        project = cls(name=str(data.get("name", "Proje")),
+                      items=list(data.get("items") or []))
+        project.validate()
+        return project
 
     @classmethod
     def load(cls, path: str | Path) -> "Project":

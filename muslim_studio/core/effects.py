@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .safe_draw import add_layer, intersect_roi, safe_add_weighted
+
 # --------------------------------------------------------------------------- #
 # Yumuşatma eğrileri
 # --------------------------------------------------------------------------- #
@@ -175,20 +177,18 @@ class GlowField:
             sh, sw = sprite.shape[:2]
             x0 = px - sw // 2
             y0 = py - sh // 2
-            x1 = x0 + sw
-            y1 = y0 + sh
-            fx0, fy0 = max(0, x0), max(0, y0)
-            fx1, fy1 = min(w, x1), min(h, y1)
-            if fx1 <= fx0 or fy1 <= fy0:
+            geom = intersect_roi(x0, y0, sw, sh, w, h)
+            if geom is None:          # tamamen ekran dışında: boş ROI'ye cv2 çağırma
                 continue
-            sx0, sy0 = fx0 - x0, fy0 - y0
-            sub = sprite[sy0:sy0 + (fy1 - fy0), sx0:sx0 + (fx1 - fx0)]
+            _fx0, _fy0, _fx1, _fy1, sx0, sy0 = geom
+            sub = sprite[sy0:sy0 + (_fy1 - _fy0), sx0:sx0 + (_fx1 - _fx0)]
             if gain >= 0.999:
                 scaled = sub
             else:
-                scaled = cv2.multiply(sub, gain)
-            roi = frame[fy0:fy1, fx0:fx1]
-            cv2.add(roi, scaled, dst=roi)
+                scaled = np.clip(sub.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+            if scaled.shape[:2] != (_fy1 - _fy0, _fx1 - _fx0):
+                continue
+            add_layer(frame, scaled, _fx0, _fy0)
 
 
 def make_glow_sprite(radius: int, tint: tuple[int, int, int] = (255, 196, 120)) -> np.ndarray:
@@ -245,15 +245,13 @@ class DustField:
             sh, sw = sprite.shape[:2]
             x = int(x) - sw // 2
             y = int(y) - sh // 2
-            fx0, fy0 = max(0, x), max(0, y)
-            fx1, fy1 = min(w, x + sw), min(h, y + sh)
-            if fx1 <= fx0 or fy1 <= fy0:
-                continue
-            sx0, sy0 = fx0 - x, fy0 - y
-            sub = sprite[sy0:sy0 + (fy1 - fy0), sx0:sx0 + (fx1 - fx0)]
-            glow = cv2.multiply(sub, (alpha * tint).reshape(1, 1, 3))
-            roi = frame[fy0:fy1, fx0:fx1]
-            cv2.add(roi, glow, dst=roi)
+            if not (0 <= x <= w - 1 and 0 <= y <= h - 1):
+                # kenarda/ekran dışında: kırpılmış küçük parça hesaplanacaksa devam et
+                if intersect_roi(x, y, sw, sh, w, h) is None:
+                    continue
+            glow = np.clip(sprite.astype(np.float32) * (alpha * tint).reshape(1, 1, 3),
+                           0, 255).astype(np.uint8)
+            add_layer(frame, glow, x, y)
 
 
 def make_dust_sprite(radius: int) -> np.ndarray:
@@ -314,8 +312,13 @@ class GrainField:
         if not self.frames or self.amount <= 0:
             return
         noise = self.frames[frame_index % len(self.frames)]
+        if noise.shape != frame.shape:      # boyut uyuşmazlığı: sessizce atla
+            return
         # addWeighted(out = f + a*(noise-128)) → 0.5/0.5 karışım + ofset ile aynı etki
-        cv2.addWeighted(frame, 1.0, noise, self.amount * 0.5, -128.0 * self.amount * 0.5, dst=frame)
+        out = safe_add_weighted(frame, noise, 1.0, self.amount * 0.5,
+                                -128.0 * self.amount * 0.5)
+        if out is not frame:
+            frame[:] = out
 
 
 # --------------------------------------------------------------------------- #
@@ -375,12 +378,21 @@ def blur_fill_to_vertical(image: np.ndarray, width: int, height: int) -> np.ndar
     front = cv2.resize(img, (fw, fh), interpolation=cv2.INTER_AREA)
     fx = (width - fw) // 2
     fy = (height - fh) // 2
-    canvas[fy:fy + fh, fx:fx + fw] = front
+    _fx, _fy = max(0, fx), max(0, fy)
+    _fw = min(fw, canvas.shape[1] - _fx)
+    _fh = min(fh, canvas.shape[0] - _fy)
+    if _fw > 0 and _fh > 0:
+        canvas[_fy:_fy + _fh, _fx:_fx + _fw] = front[:_fh, :_fw]
     return canvas
 
 
-def fit_cover(image: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Oranı koruyarak kutuyu tamamen dolduracak şekilde kırp-ölçekle."""
+def fit_cover(image: np.ndarray, width: int, height: int,
+              focus_x: float = 0.5, focus_y: float = 0.5) -> np.ndarray:
+    """Oranı koruyarak kutuyu tamamen dolduracak şekilde kırp-ölçekle.
+
+    ``focus_x``/``focus_y`` (0..1): kırpma merkezini kaydırır (kullanıcı görseli
+    sürükleyerek konumlandırır). 0.5 = ortalı.
+    """
     if image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
     elif image.shape[2] == 4:
@@ -389,8 +401,12 @@ def fit_cover(image: np.ndarray, width: int, height: int) -> np.ndarray:
     nw = int(round(image.shape[1] * scale))
     nh = int(round(image.shape[0] * scale))
     resized = cv2.resize(image, (nw, nh), interpolation=cv2.INTER_LANCZOS4 if scale > 1 else cv2.INTER_AREA)
-    x0 = max(0, (nw - width) // 2)
-    y0 = max(0, (nh - height) // 2)
+    fx = float(min(1.0, max(0.0, focus_x)))
+    fy = float(min(1.0, max(0.0, focus_y)))
+    x0 = int(round((nw - width) * fx))
+    y0 = int(round((nh - height) * fy))
+    x0 = max(0, min(nw - width, x0))
+    y0 = max(0, min(nh - height, y0))
     out = resized[y0:y0 + height, x0:x0 + width]
     if out.shape[0] != height or out.shape[1] != width:
         out = cv2.resize(out, (width, height))
