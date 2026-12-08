@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import subproc
 from .music_library import write_wav
 
 SAMPLE_RATE = 48000
