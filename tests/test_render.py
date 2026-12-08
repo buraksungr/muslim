@@ -579,3 +579,13 @@ def test_gui_launch_test_checks_window_handle() -> None:
     assert "WaitSeconds = 15" in ps1
     assert "Traceback" in ps1
     assert "Start-Process -FilePath $exePath -PassThru" in ps1   # argüman yok
+    # offscreen platformda hwnd oluşmaz → gerçek platform zorlanmalı
+    assert "Remove-Item Env:\\QT_QPA_PLATFORM" in ps1
+
+
+def test_smoke_test_does_not_nest_gui_test() -> None:
+    """--selftest betiği offscreen kullanır; GUI testini iç içe çağırmamalı."""
+    smoke = (ROOT / "tools" / "smoke_test_exe.ps1").read_text(encoding="utf-8")
+    assert 'QT_QPA_PLATFORM = "offscreen"' in smoke
+    assert "& pwsh -NoProfile -File $guiTest" not in smoke
+    assert "test_gui_launch.ps1" in smoke      # yalnızca not olarak anılır

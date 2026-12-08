@@ -41,6 +41,13 @@ function Get-CandidateLogDirs([string]$dir) {
     return $list
 }
 
+# Gerçek kullanıcı senaryosu: native Qt platformu (windows). Üst betikten
+# QT_QPA_PLATFORM=offscreen sızmışsa pencere tanıtıcısı (hwnd) oluşmaz.
+if ($env:QT_QPA_PLATFORM) {
+    Write-Host "QT_QPA_PLATFORM miras alindi: $($env:QT_QPA_PLATFORM) -> kaldiriliyor"
+    Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+}
+
 $exePath = (Resolve-Path $Exe).Path
 Write-Host "=== GUI acilis testi ==="
 Write-Host "Exe: $exePath"
