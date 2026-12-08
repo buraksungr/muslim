@@ -21,14 +21,20 @@ from PIL import Image, ImageDraw
 
 from .effects import smoothstep
 from .safe_draw import blend_over, intersect_roi
-from .fonts import load_font, wrap_text
+from .fonts import load_font
 from .models import TextSpec
+from .text_wrap import wrap_balanced
 
 # Layout sabitleri (1080x1920 referans; oransal çalışır)
-PANEL_MAX_H_RATIO = 0.84
-PANEL_W_RATIO = {"right": 0.715, "center": 0.80, "left": 0.715}
+PANEL_MAX_H_RATIO = 0.86
+#: Metin bloğu genişliği ≈ kare genişliğinin %80'i (kullanıcı isteği).
+PANEL_W_RATIO = {"right": 0.80, "center": 0.80, "left": 0.80}
 PANEL_MARGIN_RATIO = 0.048
-PANEL_PAD_RATIO = 0.050          # panel iç boşluk (genişliğe oranı)
+PANEL_PAD_RATIO = 0.045         # panel iç boşluk (genişliğe oranı)
+#: Telefonda okunur en küçük boyutlar (1080×1920'de piksel)
+MIN_TITLE_PX = 84
+MIN_BODY_PX = 54
+#: Satır yüksekliği ≈ 1,35 (kullanıcı isteği)
 
 
 def hex_to_rgb(value: str, fallback: tuple[int, int, int] = (243, 228, 194)) -> tuple[int, int, int]:
@@ -76,6 +82,8 @@ class Layout:
     cursor_height: int
     cursor_x0: int
     body_font_size: int
+    #: Gövde metni panele sığmadı ve "…" ile kısaltıldı (kullanıcı uyarılır)
+    body_overflow: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -101,6 +109,12 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         panel_x = int(round(spec.offset_x * width - panel_w / 2))
         panel_x = max(margin // 2, min(width - panel_w - margin // 2, panel_x))
     content_w = panel_w - 2 * pad
+    # Küçük önizleme çözünürlüklerinde (ör. 360×640) boyutları oransal küçült;
+    # 1080×1920'de ise telefon-okunur tabanlar geçerli.
+    scale = min(1.0, width / 1080.0)
+    title_size = max(28, int(round(max(spec.title_size, MIN_TITLE_PX) * scale)))
+    subtitle_size = max(18, int(round(spec.subtitle_size * scale)))
+    min_body = max(20, int(round(MIN_BODY_PX * scale)))
 
     anchor = {"left": "la", "center": "ma", "right": "ra"}[spec.align]
     if spec.align == "left":
@@ -111,33 +125,33 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         content_x = panel_x + panel_w // 2
 
     # --- Başlık ---
-    title_font = load_font(spec.font_family, "semibold", spec.title_size)
+    title_font = load_font(spec.font_family, "semibold", title_size)
     title_lines_raw: list[str] = []
     if spec.title.strip():
-        title_lines_raw = wrap_text(spec.title.strip(), title_font, content_w)[:2]
-    sub_font = load_font(spec.font_family, "regular", spec.subtitle_size)
+        title_lines_raw = wrap_balanced(spec.title.strip(), title_font, content_w)[:2]
+    sub_font = load_font(spec.font_family, "regular", subtitle_size)
     sub_lines_raw: list[str] = []
     if spec.subtitle.strip():
-        sub_lines_raw = wrap_text(spec.subtitle.strip(), sub_font, content_w)[:2]
+        sub_lines_raw = wrap_balanced(spec.subtitle.strip(), sub_font, content_w)[:2]
 
-    title_h = len(title_lines_raw) * int(spec.title_size * 1.28)
-    sub_h = len(sub_lines_raw) * int(spec.subtitle_size * 1.35)
-    ornament_h = int(spec.title_size * 0.95) if spec.ornament and title_lines_raw else 0
+    title_h = len(title_lines_raw) * int(title_size * 1.28)
+    sub_h = len(sub_lines_raw) * int(subtitle_size * 1.35)
+    ornament_h = int(title_size * 0.95) if spec.ornament and title_lines_raw else 0
     head_h = title_h + sub_h + ornament_h
 
     max_body_h = int(height * PANEL_MAX_H_RATIO) - head_h - 2 * pad - int(height * 0.02)
     max_body_h = max(80, max_body_h)
 
-    body_size = spec.body_size
+    body_size = max(min_body, int(round(max(spec.body_size, MIN_BODY_PX) * scale)))
     body_font = load_font(spec.font_family, spec.font_weight, body_size)
-    wrapped = [wrap_text(line, body_font, content_w) for line in spec.lines()]
+    wrapped = [wrap_balanced(line, body_font, content_w) for line in spec.lines()]
     flat = [ln for group in wrapped for ln in group]
     line_h = int(body_size * spec.line_spacing)
-    # Sığmıyorsa gövde fontunu küçült
-    while flat and len(flat) * line_h > max_body_h and body_size > 26:
+    # Sığmıyorsa gövde fontunu küçült — ama telefon-okunur tabanın altına inme
+    while flat and len(flat) * line_h > max_body_h and body_size > max(26, min_body):
         body_size -= 2
         body_font = load_font(spec.font_family, spec.font_weight, body_size)
-        wrapped = [wrap_text(line, body_font, content_w) for line in spec.lines()]
+        wrapped = [wrap_balanced(line, body_font, content_w) for line in spec.lines()]
         flat = [ln for group in wrapped for ln in group]
         line_h = int(body_size * spec.line_spacing)
     body_overflow = len(flat) * line_h > max_body_h
@@ -162,16 +176,16 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
     y = panel_y + pad
 
     for text in title_lines_raw:
-        lines.append(TextLine(text, "title", spec.title_size, "semibold", y, content_x,
-                              anchor, int(spec.title_size * 1.28)))
-        y += int(spec.title_size * 1.28)
+        lines.append(TextLine(text, "title", title_size, "semibold", y, content_x,
+                              anchor, int(title_size * 1.28)))
+        y += int(title_size * 1.28)
     # Başlık ile alt başlık arası nefes payı
     if title_lines_raw and sub_lines_raw:
-        y += int(spec.subtitle_size * 0.15)
+        y += int(subtitle_size * 0.15)
     for text in sub_lines_raw:
-        lines.append(TextLine(text, "subtitle", spec.subtitle_size, "regular", y, content_x,
-                              anchor, int(spec.subtitle_size * 1.35)))
-        y += int(spec.subtitle_size * 1.35)
+        lines.append(TextLine(text, "subtitle", subtitle_size, "regular", y, content_x,
+                              anchor, int(subtitle_size * 1.35)))
+        y += int(subtitle_size * 1.35)
 
     ornament_centers: list[int] = []
     ornament_spans: list[tuple[int, int]] = []
@@ -216,7 +230,7 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         ornament_tops=ornament_spans, ornament_y=ornament_centers,
         color=color, accent=accent, duration=duration, fade_out=spec.fade_out,
         cursor=spec.cursor, cursor_height=int(body_size * 0.92),
-        cursor_x0=content_x, body_font_size=body_size,
+        cursor_x0=content_x, body_font_size=body_size, body_overflow=body_overflow,
     )
 
 
@@ -271,6 +285,38 @@ def build_panel_layer(rect: tuple[int, int, int, int], width: int, height: int,
     alpha8 = np.maximum(alpha8, line_a)
     premul = np.maximum(premul, premul_line)
     return alpha8, premul, x, y
+
+
+def build_scrim_layer(rect: tuple[int, int, int, int], width: int, height: int,
+                      strength: float = 1.0) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """Metnin arkasına yumuşak **gradyan karartma** (scrim).
+
+    Panelden farkı: dikdörtgen değil, üstten alta ve kenarlara doğru tamamen
+    sönen bir gradyan. Amaç okunabilirlik; panel kapalıyken bile yazının
+    arkasında hafif bir karartma kalır (kullanıcı isteği).
+    """
+    x, y, w, h = rect
+    # Kenarlarda taşma payı (yumuşak sönüm için)
+    pad_x = int(w * 0.10)
+    pad_y = int(h * 0.16)
+    x0 = max(0, x - pad_x)
+    y0 = max(0, y - pad_y)
+    x1 = min(width, x + w + pad_x)
+    y1 = min(height, y + h + pad_y)
+    ww, hh = max(1, x1 - x0), max(1, y1 - y0)
+    ys = np.arange(hh, dtype=np.float32)[:, None]
+    xs = np.arange(ww, dtype=np.float32)[None, :]
+    edge_x = np.minimum(xs, ww - 1 - xs) / max(1.0, pad_x + w * 0.35)
+    edge_y = np.minimum(ys, hh - 1 - ys) / max(1.0, pad_y + h * 0.30)
+    edge = np.clip(edge_x, 0, 1) ** 0.75 * np.clip(edge_y, 0, 1) ** 0.75
+    edge = edge * edge * (3.0 - 2.0 * edge)
+    # Dikey: üstte hafif, altta biraz daha koyu
+    grad = np.linspace(0.72, 1.0, hh, dtype=np.float32)[:, None]
+    alpha = edge * grad * float(np.clip(strength, 0.0, 1.0)) * 0.62
+    alpha8 = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
+    premul = (alpha8[..., None].astype(np.uint16) * np.array([8, 7, 7], np.uint16) // 255
+              ).astype(np.uint8)
+    return alpha8, premul, x0, y0
 
 
 def build_ornament_layer(span: tuple[int, int], center_y: int, width: int,
@@ -330,14 +376,24 @@ class TextOverlay:
         self._layers: dict[int, _LineLayer] = {}
         self._panel_cache = None
         self._ornament_cache = None
+        self._scrim_cache = None
 
+        # Metnin arkasında yumuşak okunabilirlik karartması (scrim).
+        # Panel kapalıyken de yazı zeminden ayrışsın diye her zaman hazırlanır.
+        if spec.scrim and lay.panel_rect:
+            scrim_strength = 1.0 if not spec.panel else 0.55
+            self._scrim_cache = build_scrim_layer(lay.panel_rect, width, height,
+                                                  scrim_strength)
         if lay.panel_rect:
             self._panel_cache = build_panel_layer(
                 lay.panel_rect, width, height, spec.panel_strength, lay.accent)
         if lay.ornament_tops:
             span = lay.ornament_tops[0]
             cy = lay.ornament_y[0]
-            self._ornament_cache = build_ornament_layer(span, cy, width, lay.accent, spec.title_size)
+            # Süsleme ölçüsü düzendeki (ölçeklenmiş) başlık boyutundan alınır
+            title_px = next((ln.font_size for ln in lay.lines if ln.kind == "title"),
+                            spec.title_size)
+            self._ornament_cache = build_ornament_layer(span, cy, width, lay.accent, title_px)
 
         # Başlık/alt başlık statik: bir kez tamamen çizilir, sadece alfa animasyonu uygulanır.
         self._static = [i for i, ln in enumerate(lay.lines) if ln.kind != "body"]
@@ -469,15 +525,26 @@ class TextOverlay:
         lay = self.layout
         fade = self._global_fade(t)
 
+        # 0) Scrim (yumuşak okunabilirlik karartması) — panelden ÖNCE
+        if self._scrim_cache is not None:
+            a, p, x, y = self._scrim_cache
+            self._blend(frame, a, p, x, y)
+
         # 1) Panel
         if self._panel_cache is not None:
             a, p, x, y = self._panel_cache
             self._blend(frame, a, p, x, y)
 
-        # 2) Ornamentler
+        # 2) Ornamentler — başlıkla **birlikte** belirir (tek başına görünmez)
         if self._ornament_cache is not None:
-            a, p, x, y = self._ornament_cache
-            self._blend(frame, a, p, x, y)
+            reveal = smoothstep((t - 0.25) / 0.8)
+            if reveal > 0.0:
+                a, p, x, y = self._ornament_cache
+                if fade < 0.999:
+                    a = (a.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
+                if reveal < 0.999:
+                    a = (a.astype(np.uint16) * int(round(reveal * 255)) // 255).astype(np.uint8)
+                self._blend(frame, a, p, x, y)
 
         # 3) Satırlar
         cursor_drawn = False

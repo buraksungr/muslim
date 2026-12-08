@@ -116,8 +116,9 @@ def test_main_window_has_sections_and_no_queue(app, monkeypatch, tmp_path):
     window.show()
     app.processEvents()
     try:
+        # "narration": Seslendirme bölümü — v1.2.0
         assert [key for key, _label, _icon in NAV_ITEMS] == [
-            "content", "look", "music", "drafts", "templates", "settings"]
+            "content", "look", "music", "narration", "drafts", "templates", "settings"]
         for key, _label, _icon in NAV_ITEMS:
             window.sidebar.select(key)
             app.processEvents()

@@ -145,7 +145,9 @@ def resolve_music(spec, ctx: JobContext, cache_dir: Path | None = None) -> tuple
     target = out_dir / name
 
     try:
-        if music.mode == "library":
+        if music.mode in ("library", "search"):
+            # "search": Openverse/Freesound'dan indirilip kütüphaneye eklenmiş
+            # telifsiz parça — davranışı kendi dosyamla aynıdır.
             if not music.path:
                 raise FileNotFoundError("Müzik dosyası seçilmemiş.")
             prepare_file(music.path, duration, target, fade_in=music.fade_in,
@@ -189,6 +191,8 @@ def resolve_music(spec, ctx: JobContext, cache_dir: Path | None = None) -> tuple
         audio, sr = generate_music(music, duration, seed=music.seed)
         save_generated(audio, sr, spec=music)
         _write_temp_wav(audio, sr, target)
+        # Müzik karışım hattında bu dosyayla kullanılacak
+        music.path = str(target)
         return str(target), music.describe()
     except Exception as exc:  # noqa: BLE001 - müzik yüzünden render düşmesin
         ctx.log(f"Müzik hazırlanamadı: {type(exc).__name__}: {exc}. Video sessiz üretilecek.")
@@ -207,6 +211,96 @@ def _write_temp_wav(audio, sample_rate: int, target: Path) -> str:
 
     write_wav(target, audio, sample_rate)
     return str(target)
+
+
+# --------------------------------------------------------------------------- #
+# Ses karışımı (anlatım + müzik): önizleme ve render AYNI dosyayı kullanır
+# --------------------------------------------------------------------------- #
+def audio_context(spec) -> tuple[str, ...]:
+    """Karışımı etkileyen ayarların özeti (proxy önbellek anahtarı için)."""
+    music = getattr(spec, "music", None)
+    narration = getattr(spec, "narration", None)
+    bits = []
+    if music is not None:
+        bits += [music.mode, music.path, f"{music.volume:.3f}", music.maqam,
+                 str(music.seed), music.mood, str(bool(music.percussion))]
+    if narration is not None:
+        bits += [str(bool(narration.enabled)), narration.path, f"{narration.echo:.2f}",
+                 narration.voice, f"{narration.lead_in:.2f}", f"{narration.tail:.2f}"]
+    if spec.audio is not None and spec.audio.path:
+        bits += [spec.audio.path, f"{spec.audio.volume:.3f}"]
+    return tuple(bits)
+
+
+def mix_cache_path(spec) -> Path:
+    """Karışımın diske yazıldığı yol (içerik özetine göre)."""
+    import hashlib
+
+    from ..config import cache_dir
+
+    folder = cache_dir() / "mix"
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = "|".join([f"{spec.duration:.3f}", *audio_context(spec),
+                        getattr(spec, "id", "")])
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+    return folder / f"mix-{digest}.wav"
+
+
+def build_render_mix(spec, ctx: JobContext, out_dir: Path | None = None) -> tuple[str, list[str]]:
+    """Anlatım + müzik karışımını hazırlar → (WAV yolu, uyarılar).
+
+    * Seslendirme yoksa ve müzik dosyası yoksa: ("", []) — eski davranış korunur.
+    * Yerleşik müzik üretimi (mode=builtin, dosya yok) burada **yapılmaz**;
+      o iş ``resolve_music`` tarafından yapılır ve yolu ``spec.music.path``e yazılır.
+    * Final hedef: ≈ −14 LUFS / −1,5 dBTP (ffmpeg ``loudnorm``, iki geçiş).
+    """
+    from . import mix as mix_mod
+
+    warnings: list[str] = []
+    narration = getattr(spec, "narration", None)
+    music = getattr(spec, "music", None)
+    narration_path = ""
+    if narration is not None and narration.enabled and narration.path:
+        if Path(narration.path).is_file():
+            narration_path = narration.path
+        else:
+            warnings.append("Seslendirme dosyası bulunamadı; müzikle devam ediliyor.")
+    music_path = ""
+    if music is not None and music.mode != "none" and music.path and Path(music.path).is_file():
+        music_path = music.path
+    if not narration_path and not music_path:
+        return "", warnings
+
+    target = mix_cache_path(spec)
+    try:
+        if not target.is_file() or target.stat().st_size < 4096:
+            ctx.progress(5.0, "Ses karışımı hazırlanıyor…", force=True)
+            result = mix_mod.build_mix(
+                target,
+                total_seconds=float(spec.duration),
+                music_path=music_path or None,
+                narration_wav=narration_path or None,
+                narration_echo=(narration.echo_amount() if narration is not None else 0.0),
+                narration_lead_in=(narration.lead_in if narration is not None else 0.0),
+                music_gain=(music.volume if music is not None and music_path else 1.0),
+                duck_db=(narration.duck_db if narration is not None else -7.0),
+            )
+            warnings.extend(result.warnings)
+            # 2 geçişli loudnorm → aynı dosyaya yaz (final ≈ −14 LUFS)
+            normalized = target.with_suffix(".norm.wav")
+            try:
+                mix_mod.normalize_loudness(target, normalized)
+                normalized.replace(target)
+            except RuntimeError as exc:
+                warnings.append(f"Ses yüksekliği normalize edilemedi: {exc}")
+            finally:
+                normalized.unlink(missing_ok=True)
+        ctx.log(f"Ses karışımı: {target.name}")
+    except Exception as exc:                     # noqa: BLE001 - video yine üretilsin
+        warnings.append(f"Ses karışımı hazırlanamadı: {type(exc).__name__}: {exc}")
+        ctx.log("Ses karışımı hatası: " + str(exc))
+        return "", warnings
+    return str(target), warnings
 
 
 # --------------------------------------------------------------------------- #
@@ -363,6 +457,10 @@ def render_video(
     music_path, music_source = resolve_music(spec, ctx)
     if music_source:
         ctx.log(f"Müzik: {music_source}")
+        # Hazırlanan müziği projeye yaz: karışım/proxy aynı dosyayı kullansın
+        music_spec = getattr(spec, "music", None)
+        if music_spec is not None and music_path and not Path(music_spec.path or "").is_file():
+            music_spec.path = str(music_path)
     elif getattr(spec, "music", None) is not None and spec.music.has_music:
         warnings.append("Müzik hazırlanamadı; video sessiz üretiliyor.")
 
@@ -378,16 +476,27 @@ def render_video(
         ctx.log(f"Işıma noktaları: {len(bg.glow_points)}")
     ctx.progress(8.0, "Katmanlar hazır", force=True)
 
+    # ------------------------------------------------------ 2b) ses karışımı
+    # Anlatım (varsa) + müzik: yankı, ducking, süre uyumu. Önizleme proxy'si
+    # de aynı WAV'ı kullanır → "önizleme = render" ses tarafında da geçerli.
+    mix_path, mix_warnings = build_render_mix(spec, ctx, out_dir)
+    warnings.extend(mix_warnings)
+
     # ---------------------------------------------------------- 3) kodlama
     options = EncodeOptions(
         width=width, height=height, fps=fps, duration=spec.duration, crf=crf, preset=preset,
-        audio_path=spec.audio.path if spec.audio else "",
+        # Karışım hazırsa ambiyans ayrı beslenmez (çift ses olmasın)
+        audio_path="" if mix_path else (spec.audio.path if spec.audio else ""),
         audio_volume=spec.audio.volume if spec.audio else 0.0,
         audio_fade_in=spec.audio.fade_in if spec.audio else 1.0,
         audio_fade_out=spec.audio.fade_out if spec.audio else 1.0,
         audio_loop=spec.audio.loop if spec.audio else True,
-        music_path=music_path,
-        music_volume=getattr(spec, "music", None).volume if getattr(spec, "music", None) else 0.0,
+        music_path=str(mix_path) if mix_path else music_path,
+        # Karışım hazırsa seviye 1.0; değilse kullanıcı müzik seviyesi
+        music_volume=1.0 if mix_path else (
+            getattr(spec, "music", None).volume if getattr(spec, "music", None) else 0.0),
+        music_only=bool(mix_path),
+        loudnorm=not mix_path,
     )
     writer = VideoWriter(video_path, options)
     if not spec.text.lines() and not spec.text.title.strip():

@@ -15,12 +15,17 @@ from dataclasses import dataclass
 #: 1 koma ≈ 22.64 cent (1200 cent / 53)
 KOMA = 1200.0 / 53.0
 
+#: Arayüzde **bu sırayla** gösterilir (kullanıcı isteği):
+#: Telifsiz müzik bul → Yerleşik üretici → Lyria (deneysel) → Kendi dosyam → Müziksiz
 MUSIC_MODES = {
+    "search": "Telifsiz müzik bul (Openverse / Freesound)",
     "builtin": "Yerleşik üretici (internetsiz, telifsiz)",
     "ai": "Yapay zekâ — Lyria RealTime (deneysel)",
-    "library": "Müzik kütüphanesi / kendi dosyam",
+    "library": "Kendi dosyam / kütüphane",
     "none": "Müzik yok",
 }
+#: Kaynak seçim sırası (UI)
+MODE_ORDER = ("search", "builtin", "ai", "library", "none")
 
 #: Duygu → tempo, yoğunluk, oktav eğilimi
 MOODS = {
@@ -124,7 +129,8 @@ DEFAULT_BASE_NOTE = "D"
 class MusicSpec:
     """Bir videonun müzik ayarları (proje JSON'una yazılır)."""
 
-    mode: str = "builtin"              # builtin | ai | library | none
+    #: builtin | ai | library | none | search
+    mode: str = "builtin"
     # --- yerleşik üretici ---
     maqam: str = "huseyni"
     base_note: str = DEFAULT_BASE_NOTE
@@ -143,6 +149,9 @@ class MusicSpec:
 
     def validate(self) -> None:
         if self.mode not in MUSIC_MODES:
+            self.mode = "builtin"
+        if self.mode == "search" and not self.path:
+            # Arama modu seçili ama dosya yok: yerleşik üreticiye düş (sessiz kalma)
             self.mode = "builtin"
         if self.maqam not in MAQAMS:
             self.maqam = "huseyni"
@@ -168,6 +177,8 @@ class MusicSpec:
             return "Lyria RealTime (yapay zekâ, deneysel)"
         if self.mode == "library":
             return self.title or (self.path.rsplit("/", 1)[-1] if self.path else "dosya")
+        if self.mode == "search":
+            return f"{self.title or 'telifsiz müzik'} (telifsiz arama)"
         return self.mode
 
     @property

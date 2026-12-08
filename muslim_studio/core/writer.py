@@ -107,6 +107,14 @@ class EncodeOptions:
     #: Hazırlanmış müzik WAV'ı (süre/fade Python tarafında uygulanmış)
     music_path: str = ""
     music_volume: float = 0.22
+    #: ``True``: müzik girişi **hazır karışımdır** (müzik + anlatım + yankı,
+    #: loudnorm uygulanmış). Bu durumda ek fade/döngü/limiter uygulanmaz.
+    music_only: bool = False
+    #: Konuşma/müzik karışımına uygulanacak loudnorm (final ≈ −14 LUFS, −1,5 dBTP)
+    loudnorm: bool = True
+    #: Hedef ses yüksekliği (LUFS) ve gerçek tepe (dBTP)
+    target_lufs: float = -14.0
+    target_true_peak: float = -1.5
     threads: int = 0
 
 
@@ -183,13 +191,26 @@ class VideoWriter:
                   f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[mus];"
                   f"[amb][mus]amix=inputs=2:duration=first:dropout_transition=0:"
                   f"normalize=0,alimiter=limit=0.95,"
-                  f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[aout]"
+                  f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB"
+                  + (f",loudnorm=I={o.target_lufs:g}:TP={o.target_true_peak:g}:LRA=11"
+                     if o.loudnorm else "")
+                  + "[aout]"
             )
-        elif with_music and music_index is not None:
-            # Yalnızca müzik: süre/fade hazır WAV'da; burada ses seviyesi
+        elif with_music and music_index is not None and o.music_only:
+            # Hazır karışım (proxy önizleme): fade/loop/loudnorm Python
+            # tarafında uygulandı; burada yalnızca güvenlik seviyesi.
             pipeline = (
                 f"[{music_index}:a]volume={o.music_volume:.3f},"
                 f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB[aout]"
+            )
+        elif with_music and music_index is not None:
+            # Yalnızca müzik: süre/fade hazır WAV'da; burada ses seviyesi
+            # + opsiyonel loudnorm (final karışım hedefi ≈ −14 LUFS)
+            loudnorm = (f",loudnorm=I={o.target_lufs:g}:TP={o.target_true_peak:g}:LRA=11"
+                        if o.loudnorm else "")
+            pipeline = (
+                f"[{music_index}:a]volume={o.music_volume:.3f},"
+                f"atrim=0:{o.duration:.3f},asetpts=N/SR/TB{loudnorm}[aout]"
             )
         else:
             fade_out_start = max(0.0, o.duration - o.audio_fade_out)

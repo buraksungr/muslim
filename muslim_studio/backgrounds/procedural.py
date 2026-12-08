@@ -156,62 +156,123 @@ def _stone_texture(width: int, height: int, rng: np.random.Generator,
 
 def _lantern_sprite(size: int, tint: tuple[int, int, int] = (255, 206, 142)
                     ) -> tuple[np.ndarray, np.ndarray]:
-    """Fener sprite'ı: (RGB uint8, alpha uint8). Yüksek çözünürlükte çizilip küçültülür."""
+    """Fener sprite'ı: (RGB uint8, alpha uint8).
+
+    v1.2.0: kullanıcı geri bildirimi — küçük fenerler "küçük kareler" gibi
+    görünüyordu, hale zayıftı. Bu sürümde:
+
+    * **Yuvarlak hatlı siluet**: armut biçimli cam gövde (üç elips birleşimi),
+      kavisli külah, ince askı halkası — sert dikdörtgen yok.
+    * **Belirgin bronz çerçeve**: cam siluetinden türetilen halka (dilate−silhouette)
+      + boyun/ayak kayıtları; küçültünce bile okunur.
+    * **Geniş, yumuşak hale**: çekirdekten dışa doğru üstel sönüm; sprite'ın
+      içinde, böylece sahne kompozisyonunda da yumuşak.
+    * Alev çekirdeği (sıcak, hafif uzun) + cam gradyanı.
+    """
     body_w = max(6.0, float(size))
-    body_h = body_w * 1.35
-    pad = body_w * 1.5
+    body_h = body_w * 1.32
+    pad = body_w * 2.4
     W = int(body_w * 2 + pad * 2)
     H = int(body_h + pad * 2.2)
     cx = W / 2.0
-    top = pad * 1.35
+    top = pad * 1.25
     bottom = top + body_h
+    belly_y = top + body_h * 0.62
 
-    img = Image.new("RGB", (W, H), (0, 0, 0))
-    alpha = Image.new("L", (W, H), 0)
-    d = ImageDraw.Draw(img)
-    da = ImageDraw.Draw(alpha)
-    bronze = (108, 74, 40)
-    bronze_hi = (188, 142, 84)
-    dark = (36, 26, 16)
-
-    # askı halkası
-    r_ring = body_w * 0.22
-    d.ellipse((cx - r_ring, top - r_ring * 2.4, cx + r_ring, top - r_ring * 0.4),
-              outline=bronze, width=max(1, int(body_w * 0.10)))
-    da.ellipse((cx - r_ring, top - r_ring * 2.4, cx + r_ring, top - r_ring * 0.4),
-               outline=200, width=max(1, int(body_w * 0.10)))
-    # külah
-    d.polygon([(cx - body_w * 1.18, top + body_h * 0.06), (cx + body_w * 1.18, top + body_h * 0.06),
-               (cx + body_w * 0.50, top - body_h * 0.10), (cx - body_w * 0.50, top - body_h * 0.10)],
-              fill=bronze)
-    da.polygon([(cx - body_w * 1.18, top + body_h * 0.06), (cx + body_w * 1.18, top + body_h * 0.06),
-                (cx + body_w * 0.50, top - body_h * 0.10), (cx - body_w * 0.50, top - body_h * 0.10)],
+    # --- cam silueti (L maske): armut biçimi ---------------------------------
+    glass = Image.new("L", (W, H), 0)
+    dg = ImageDraw.Draw(glass)
+    hw = body_w * 0.94
+    dg.ellipse((cx - hw * 0.74, top + body_h * 0.10, cx + hw * 0.74, top + body_h * 0.42), fill=255)
+    dg.ellipse((cx - hw, belly_y - body_h * 0.24, cx + hw, belly_y + body_h * 0.32), fill=255)
+    dg.ellipse((cx - hw * 0.90, top + body_h * 0.28, cx + hw * 0.90, belly_y + body_h * 0.10),
                fill=255)
-    # cam gövde
-    gx0, gx1 = cx - body_w, cx + body_w
-    gy0, gy1 = top + body_h * 0.10, bottom
-    d.rounded_rectangle((gx0, gy0, gx1, gy1), radius=max(2, int(body_w * 0.28)), fill=tint)
-    da.rounded_rectangle((gx0, gy0, gx1, gy1), radius=max(2, int(body_w * 0.28)), fill=255)
-    # iç ışık çekirdeği (yumuşak)
-    core = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(core).ellipse((cx - body_w * 0.62, gy0 + body_h * 0.16,
-                                  cx + body_w * 0.62, gy1 - body_h * 0.10), fill=255)
-    core = core.filter(ImageFilter.GaussianBlur(body_w * 0.28))
-    core_a = np.asarray(core).astype(np.float32)[..., None] / 255.0
-    arr = np.asarray(img).astype(np.float32)
-    hot = np.array((min(255, tint[0] + 22), min(255, tint[1] + 26), min(255, tint[2] + 40)), np.float32)
-    arr = arr * (1 - core_a) + hot * core_a
-    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
-    d = ImageDraw.Draw(img)
-    # bronz kayıtlar
-    mull = max(1, int(body_w * 0.09))
-    d.line((cx, gy0, cx, gy1), fill=dark, width=mull)
-    d.line((gx0, gy0 + (gy1 - gy0) * 0.5, gx1, gy0 + (gy1 - gy0) * 0.5), fill=dark, width=max(1, mull // 2))
-    d.rectangle((gx0 - body_w * 0.08, gy0 - mull, gx1 + body_w * 0.08, gy0 + mull), fill=bronze_hi)
-    d.rectangle((gx0 - body_w * 0.06, gy1 - mull, gx1 + body_w * 0.06, gy1 + mull * 2), fill=bronze)
-    d.line((gx0, gy0, gx0, gy1), fill=bronze_hi, width=max(1, mull // 2))
+    glass = glass.filter(ImageFilter.GaussianBlur(max(0.8, body_w * 0.045)))
+    glass_a = np.asarray(glass).astype(np.float32) / 255.0
 
-    return np.asarray(img), np.asarray(alpha)
+    # --- bronz çerçeve: siluetin dış halkası ---------------------------------
+    import cv2 as _cv2
+
+    binary = (glass_a > 0.45).astype(np.uint8) * 255
+    rim_px = max(2, int(round(body_w * 0.085)))
+    kernel = _cv2.getStructuringElement(_cv2.MORPH_ELLIPSE, (rim_px * 2 + 1, rim_px * 2 + 1))
+    dilated = _cv2.dilate(binary, kernel)
+    ring = np.clip(dilated.astype(np.float32) - binary.astype(np.float32), 0, 255) / 255.0
+    ring = _cv2.GaussianBlur(ring, (0, 0), max(0.6, body_w * 0.03))
+
+    # --- külah + halka -------------------------------------------------------
+    cap = Image.new("L", (W, H), 0)
+    dc = ImageDraw.Draw(cap)
+    cap_top = top - body_h * 0.02
+    cap_bottom = top + body_h * 0.12
+    dc.polygon([(cx - body_w * 1.02, cap_bottom), (cx + body_w * 1.02, cap_bottom),
+                (cx + body_w * 0.26, cap_top), (cx - body_w * 0.26, cap_top)], fill=255)
+    dc.ellipse((cx - body_w * 1.02, cap_bottom - body_h * 0.05,
+                cx + body_w * 1.02, cap_bottom + body_h * 0.05), fill=255)
+    cap = cap.filter(ImageFilter.GaussianBlur(max(0.5, body_w * 0.02)))
+    r_ring = body_w * 0.24
+    dc.arc((cx - r_ring, cap_top - r_ring * 2.5, cx + r_ring, cap_top - r_ring * 0.1),
+           195, 345, fill=255, width=max(2, int(round(body_w * 0.09))))
+    cap_a = np.asarray(cap).astype(np.float32) / 255.0
+
+    # --- ışık: alev çekirdeği + iç ışıma ------------------------------------
+    core = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(core).ellipse(
+        (cx - body_w * 0.62, belly_y - body_w * 0.62, cx + body_w * 0.62, belly_y + body_w * 0.72),
+        fill=255)
+    core = core.filter(ImageFilter.GaussianBlur(body_w * 0.30))
+    core_a = np.asarray(core).astype(np.float32)[..., None] / 255.0
+
+    flame = Image.new("L", (W, H), 0)
+    df = ImageDraw.Draw(flame)
+    fr = body_w * 0.20
+    df.ellipse((cx - fr, belly_y - fr * 1.6, cx + fr, belly_y + fr * 0.7), fill=255)
+    df.polygon([(cx, belly_y - fr * 3.4), (cx + fr * 0.5, belly_y - fr * 0.8),
+                (cx - fr * 0.5, belly_y - fr * 0.8)], fill=255)
+    flame = flame.filter(ImageFilter.GaussianBlur(body_w * 0.07))
+    flame_a = np.asarray(flame).astype(np.float32)[..., None] / 255.0
+
+    # --- renk katmanları ----------------------------------------------------
+    ys = np.clip((np.arange(H, dtype=np.float32) - top) / max(1.0, bottom - top), 0.0, 1.0)
+    grad = ys[:, None, None]
+    tint_top = np.array([min(255, tint[0]), min(255, tint[1]), min(255, tint[2])], np.float32)
+    tint_bot = np.array([max(60, tint[0] - 40), max(40, tint[1] - 92), max(20, tint[2] - 104)],
+                        np.float32)
+    glass_rgb = tint_top[None, None, :] * (1.0 - grad) + tint_bot[None, None, :] * grad
+    glass_rgb = 0.62 * glass_rgb + 0.38 * np.array([255, 244, 214], np.float32)[None, None, :]
+    glass_rgb = glass_rgb * (1.0 - 0.55 * core_a) + np.array([255, 238, 200], np.float32) * (0.55 * core_a)
+    glass_rgb = glass_rgb * (1.0 - flame_a) + np.array([255, 250, 236], np.float32) * flame_a
+
+    bronze = np.array([112, 78, 42], np.float32)
+    bronze_hi = np.array([206, 160, 100], np.float32)
+    cap_rgb = (bronze_hi * 0.55 + bronze * 0.45)[None, None, :]
+
+    rgb = np.zeros((H, W, 3), np.float32)
+    alpha = np.zeros((H, W), np.float32)
+    for layer_a, layer_rgb in (
+        (glass_a[..., None], glass_rgb),
+        (np.maximum(ring, cap_a)[..., None] * 0.98,
+         np.where((ring > cap_a)[..., None], bronze_hi[None, None, :], cap_rgb)),
+    ):
+        rgb = rgb * (1.0 - layer_a) + layer_rgb * layer_a
+        alpha = np.maximum(alpha, layer_a[..., 0] * 255.0)
+
+    # --- geniş yumuşak hale (alfa ile, sprite içinde) ------------------------
+    halo = Image.new("L", (W, H), 0)
+    dh = ImageDraw.Draw(halo)
+    hr = body_w * 2.6
+    dh.ellipse((cx - hr, belly_y - hr, cx + hr, belly_y + hr), fill=110)
+    hr2 = body_w * 1.35
+    dh.ellipse((cx - hr2, belly_y - hr2, cx + hr2, belly_y + hr2), fill=175)
+    halo = halo.filter(ImageFilter.GaussianBlur(body_w * 0.62))
+    halo_a = np.asarray(halo).astype(np.float32)
+    halo_rgb = np.array([min(255, tint[0]), int(tint[1] * 0.70), int(tint[2] * 0.40)], np.float32)
+    ha = (halo_a / 255.0)[..., None] * 0.72
+    rgb = rgb * (1.0 - ha) + halo_rgb[None, None, :] * ha
+    alpha = np.maximum(alpha, np.minimum(150.0, halo_a * 0.62))
+
+    return (np.clip(rgb, 0, 255).astype(np.uint8),
+            np.clip(alpha, 0, 255).astype(np.uint8))
 
 
 def _composite(base: np.ndarray, rgb: np.ndarray, alpha: np.ndarray, x: int, y: int,

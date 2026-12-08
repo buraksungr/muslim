@@ -151,6 +151,32 @@ class AudioPlayer:
         self._duration = self._probe_duration(path)
         return path
 
+    def load_url(self, url: str) -> bool:
+        """Uzak ses bağlantısını doğrudan çalar (telifsiz müzik ön dinlemesi).
+
+        Dosya indirilmez; Qt Multimedia akışı doğrudan açar. Qt yoksa hata
+        metni döner (sessiz başarısızlık yok).
+        """
+        if not url:
+            self.error = "Ön dinleme bağlantısı boş."
+            return False
+        if self._qt_player is None:
+            self.error = ("Bu sistemde Qt Multimedia yok; ön dinleme yapılamıyor. "
+                          "Parçayı indirip dinleyebilirsiniz.")
+            return False
+        from PySide6.QtCore import QUrl
+
+        try:
+            self._qt_player.stop()
+            self._qt_player.setSource(QUrl(url))
+        except Exception as exc:                  # noqa: BLE001
+            self.error = f"Ön dinleme açılamadı: {type(exc).__name__}: {exc}"
+            return False
+        self._path = None
+        self._duration = 0.0
+        self.errors_clear()
+        return True
+
     def errors_clear(self) -> None:
         self.error = ""
 

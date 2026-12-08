@@ -150,7 +150,8 @@ class ContentPanel(SectionPanel):
         dur_row = QHBoxLayout()
         dur_row.setContentsMargins(0, 0, 0, 0)
         self.duration_slider = QSlider(Qt.Horizontal)
-        self.duration_slider.setRange(15, 20)
+        # 15–60 sn: anlatım uzunluğuna göre otomatik uzatılabilir
+        self.duration_slider.setRange(15, 60)
         self.duration_slider.setTickPosition(QSlider.TicksBelow)
         self.duration_slider.setTickInterval(1)
         self.duration_label = QLabel("17 sn")
@@ -160,6 +161,9 @@ class ContentPanel(SectionPanel):
         dur_widget = QWidget()
         dur_widget.setLayout(dur_row)
         f.addRow("Süre", dur_widget)
+        self.duration_hint = hint("Anlatım eklendiğinde süre otomatik uzar "
+                                 "(anlatım + giriş + kuyruk).")
+        f.addRow(self.duration_hint)
         box.setLayout(f)
         layout.addWidget(box)
 
@@ -257,6 +261,7 @@ class LookPanel(SectionPanel):
     request_delete_gallery = Signal()
     request_restore_prompt = Signal()
     request_detect_points = Signal()
+    request_auto_place = Signal()
     image_dropped = Signal(str)
 
     def __init__(self, parent=None):
@@ -361,6 +366,29 @@ class LookPanel(SectionPanel):
         for label, key in (("Sağ", "right"), ("Orta", "center"), ("Sol", "left")):
             self.position_combo.addItem(label, key)
         tf.addRow("Konum ön ayarı", self.position_combo)
+        self.panel_check = QCheckBox("Yazı paneli (yarı saydam zemin)")
+        tf.addRow(self.panel_check)
+        panel_row = QHBoxLayout()
+        panel_row.setContentsMargins(0, 0, 0, 0)
+        self.panel_strength = QSlider(Qt.Horizontal)
+        self.panel_strength.setRange(0, 100)
+        self.panel_strength.setValue(55)
+        self.panel_strength_label = QLabel("%55")
+        self.panel_strength_label.setMinimumWidth(40)
+        panel_row.addWidget(self.panel_strength, 1)
+        panel_row.addWidget(self.panel_strength_label)
+        tf.addRow("Panel yoğunluğu", self._wrap_layout(panel_row))
+        self.scrim_check = QCheckBox("Okunabilirlik için karartma (scrim)")
+        tf.addRow(self.scrim_check)
+        self.btn_auto_place = button("Metni otomatik yerleştir",
+                                     tooltip="Metin bloğunu ışık noktalarından uzak, "
+                                             "güvenli alana yerleştirir")
+        self.btn_auto_place.clicked.connect(lambda: self.request_auto_place.emit())
+        tf.addRow(self.btn_auto_place)
+        self.overflow_label = hint("")
+        self.overflow_label.setProperty("role", "error")
+        self.overflow_label.setVisible(False)
+        tf.addRow(self.overflow_label)
         self.safe_area_check = QCheckBox("Güvenli alan göster (Shorts arayüz taşması)")
         tf.addRow(self.safe_area_check)
         self.reset_position_btn = button("Konumu ortala")
@@ -431,6 +459,18 @@ class LookPanel(SectionPanel):
         self.align_combo.currentIndexChanged.connect(self._emit)
         self.position_combo.currentIndexChanged.connect(self._emit)
         self.safe_area_check.toggled.connect(self._emit)
+        self.panel_check.toggled.connect(self._emit)
+        self.panel_strength.valueChanged.connect(self._on_panel_strength)
+        self.scrim_check.toggled.connect(self._emit)
+
+    def _on_panel_strength(self, value: int) -> None:
+        self.panel_strength_label.setText(f"%{value}")
+        self._emit()
+
+    def set_overflow_warning(self, text: str) -> None:
+        """Metin bloğu paneli taşıyorsa kullanıcıyı uyar (sessiz taşma yok)."""
+        self.overflow_label.setText(text)
+        self.overflow_label.setVisible(bool(text))
 
     def _center_text(self) -> None:
         self.position_combo.setCurrentIndex(self.position_combo.findData("center"))
@@ -463,6 +503,11 @@ class LookPanel(SectionPanel):
             self.pan_y.setValue(float(motion.pan_y))
             self.particles.setValue(int(motion.particles))
             self.glow_strength.setValue(float(motion.glow_strength))
+            text = spec.text
+            self.panel_check.setChecked(bool(text.panel))
+            self.panel_strength.setValue(int(round(float(text.panel_strength) * 100)))
+            self.panel_strength_label.setText(f"%{int(round(float(text.panel_strength) * 100))}")
+            self.scrim_check.setChecked(bool(getattr(text, "scrim", True)))
             text = spec.text
             self.font_combo.setCurrentIndex(max(0, self.font_combo.findData(text.font_family)))
             self.weight_combo.setCurrentIndex(max(0, self.weight_combo.findData(text.font_weight)))
@@ -500,6 +545,9 @@ class LookPanel(SectionPanel):
         spec.text.align = self.align_combo.currentData() or "center"
         spec.text.position = self.position_combo.currentData() or "right"
         spec.text.safe_area = self.safe_area_check.isChecked()
+        spec.text.panel = self.panel_check.isChecked()
+        spec.text.panel_strength = float(self.panel_strength.value()) / 100.0
+        spec.text.scrim = self.scrim_check.isChecked()
         if getattr(self, "text_centered", False):
             spec.text.offset_x = 0.5
             spec.text.offset_y = 0.5
@@ -533,6 +581,9 @@ class MusicPanel(SectionPanel):
     request_import = Signal()
     request_delete = Signal()
     request_use_selected = Signal()
+    request_music_search = Signal()
+    request_music_preview = Signal()
+    request_music_use = Signal()
     toggle_playback = Signal()
 
     def __init__(self, parent=None):
@@ -542,15 +593,50 @@ class MusicPanel(SectionPanel):
         mode_box = QGroupBox("Kaynak")
         mf = form()
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem("Yerleşik üretici (internetsiz)", "builtin")
-        self.mode_combo.addItem("Yapay zekâ — Lyria (deneysel)", "ai")
-        self.mode_combo.addItem("Kütüphane / kendi dosyam", "library")
-        self.mode_combo.addItem("Müzik yok", "none")
+        # Sıra kullanıcı isteğiyle: Telifsiz müzik bul → Yerleşik → Lyria →
+        # Kendi dosyam → Müziksiz
+        from ..core.music_model import MODE_ORDER, MUSIC_MODES
+
+        for key in MODE_ORDER:
+            self.mode_combo.addItem(MUSIC_MODES[key], key)
         mf.addRow("Mod", self.mode_combo)
         self.mode_hint = hint("")
         mf.addRow(self.mode_hint)
         mode_box.setLayout(mf)
         layout.addWidget(mode_box)
+
+        # telifsiz arama (Openverse / Freesound)
+        self.search_box = QGroupBox("Telifsiz müzik bul")
+        sv = QVBoxLayout(self.search_box)
+        sv.setContentsMargins(10, 12, 10, 8)
+        sv.setSpacing(8)
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_search_music = button("Telifsiz müzik bul", accent=True,
+                                       tooltip="Openverse (anahtarsız) + Freesound "
+                                               "(ücretsiz anahtar, Ayarlar)")
+        self.btn_search_music.clicked.connect(self.request_music_search)
+        search_row.addWidget(self.btn_search_music)
+        search_row.addStretch(1)
+        sv.addLayout(search_row)
+        self.search_list = QListWidget()
+        self.search_list.setMinimumHeight(120)
+        self.search_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.search_list.itemDoubleClicked.connect(lambda *_: self.request_music_use())
+        sv.addWidget(self.search_list)
+        result_row = QGridLayout()
+        result_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_preview_result = button("Dinle", tooltip="Parçayı indirmeden dinle")
+        self.btn_preview_result.clicked.connect(self.request_music_preview)
+        self.btn_use_result = button("Kullan (kütüphaneye indir)")
+        self.btn_use_result.clicked.connect(self.request_music_use)
+        result_row.addWidget(self.btn_preview_result, 0, 0)
+        result_row.addWidget(self.btn_use_result, 0, 1)
+        sv.addLayout(result_row)
+        from ..services.music_search import license_note
+
+        sv.addWidget(hint(license_note()))
+        layout.addWidget(self.search_box)
 
         # yerleşik
         self.builtin_box = QGroupBox("Yerleşik üretici")
@@ -680,16 +766,39 @@ class MusicPanel(SectionPanel):
 
     def _on_mode(self, *_args) -> None:
         mode = self.mode_combo.currentData() or "builtin"
+        self.search_box.setVisible(mode == "search")
         self.builtin_box.setVisible(mode == "builtin")
         self.ai_box.setVisible(mode == "ai")
-        self.library_box.setVisible(mode in ("library", "builtin", "ai"))
+        self.library_box.setVisible(mode in ("library", "builtin", "ai", "search"))
         hints = {
-            "builtin": "Ücretsiz, internetsiz, sözsüz — varsayılan.",
+            "search": ("Openverse (anahtarsız) ve Freesound (ücretsiz anahtar) aranır; "
+                       "yalnızca CC0/kamu malı ve CC BY sonuçlar listelenir."),
+            "builtin": "Ücretsiz, internetsiz, sözsüz — yedek kaynak.",
             "ai": "Deneysel: mevcut Gemini anahtarı. Erişim yoksa yerleşik üreticiye düşer.",
             "library": "Kütüphaneden seçin veya kendi dosyanızı ekleyin.",
             "none": "Video sessiz üretilir.",
         }
         self.mode_hint.setText(hints.get(mode, ""))
+
+    # --- arama sonuçları -------------------------------------------------- #
+    def set_search_results(self, results: list) -> None:
+        """Sonuç listesini doldurur (``AudioResult`` nesneleri)."""
+        self._search_results = list(results or [])
+        self.search_list.clear()
+        for index, item in enumerate(self._search_results):
+            row = QListWidgetItem("♪  " + item.label())
+            row.setData(Qt.UserRole, index)
+            row.setToolTip(f"{item.license_label()} · {item.source} · "
+                           f"{item.page_url or item.audio_url}")
+            self.search_list.addItem(row)
+
+    def selected_search_result(self):
+        item = self.search_list.currentItem()
+        if item is None:
+            return None
+        index = item.data(Qt.UserRole)
+        results = getattr(self, "_search_results", [])
+        return results[index] if isinstance(index, int) and index < len(results) else None
 
     # ------------------------------------------------------------------ #
     def set_library(self, labels: list[tuple[str, str]]) -> None:   # (id, metin)
@@ -898,6 +1007,176 @@ class TemplatesPanel(SectionPanel):
 
 
 # --------------------------------------------------------------------------- #
+# 5b) Seslendirme
+# --------------------------------------------------------------------------- #
+class NarrationPanel(SectionPanel):
+    """Gemini 3.8 Flash TTS (yalnızca Fola) ayarları.
+
+    * Aç/kapat (varsayılan AÇIK)
+    * Ses listesi (Fola otomatik seçilir; bulunamazsa uyarı + liste)
+    * Stil (belgesel anlatıcı) — metin birebir okunur, stil ``speech_metadata``'da
+    * Yankı kaydırıcısı (%0–100, varsayılan %35)
+    * Okunacak metin önizlemesi + "Ön izleme" / "Yeniden üret"
+    """
+
+    request_preview = Signal()
+    request_regenerate = Signal()
+    request_voices = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page, layout = page_layout("Seslendirme",
+                                   "Gemini 3.8 Flash TTS · yalnızca “Fola” sesi.")
+        box = QGroupBox("Anlatım")
+        f = form()
+        self.enabled_check = QCheckBox("Seslendirme yap (yalnızca Türkçe metin)")
+        self.enabled_check.setChecked(True)
+        f.addRow(self.enabled_check)
+
+        voice_row = QHBoxLayout()
+        voice_row.setContentsMargins(0, 0, 0, 0)
+        self.voice_label = QLabel("Fola")
+        self.voice_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.btn_voices = button("Sesleri getir", tooltip="GET /v1beta/voices — “Fola” aranır")
+        self.btn_voices.clicked.connect(self.request_voices)
+        voice_row.addWidget(self.voice_label, 1)
+        voice_row.addWidget(self.btn_voices)
+        holder = QWidget()
+        holder.setLayout(voice_row)
+        f.addRow("Ses", holder)
+        self.voice_warning = hint("")
+        self.voice_warning.setVisible(False)
+        f.addRow(self.voice_warning)
+
+        self.style_edit = QPlainTextEdit()
+        self.style_edit.setFixedHeight(64)
+        f.addRow("Stil", self.style_edit)
+
+        echo_row = QHBoxLayout()
+        echo_row.setContentsMargins(0, 0, 0, 0)
+        self.echo_slider = QSlider(Qt.Horizontal)
+        self.echo_slider.setRange(0, 100)
+        self.echo_slider.setValue(35)
+        self.echo_label = QLabel("%35")
+        self.echo_label.setMinimumWidth(44)
+        echo_row.addWidget(self.echo_slider, 1)
+        echo_row.addWidget(self.echo_label)
+        echo_holder = QWidget()
+        echo_holder.setLayout(echo_row)
+        f.addRow("Yankı", echo_holder)
+        f.addRow(hint("Sentetik oda yankısı (RT60 ≈ 2 sn) + kısa gecikme; yalnızca "
+                      "anlatıma uygulanır."))
+
+        self.text_preview = QPlainTextEdit()
+        self.text_preview.setReadOnly(True)
+        self.text_preview.setFixedHeight(88)
+        self.text_preview.setPlaceholderText("Okunacak metin burada görünür.")
+        f.addRow("Okunacak metin", self.text_preview)
+
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        self.btn_preview = button("Ön izleme", accent=True)
+        self.btn_preview.clicked.connect(self.request_preview)
+        self.btn_regenerate = button("Yeniden üret")
+        self.btn_regenerate.clicked.connect(self.request_regenerate)
+        buttons.addWidget(self.btn_preview)
+        buttons.addWidget(self.btn_regenerate)
+        buttons.addStretch(1)
+        holder2 = QWidget()
+        holder2.setLayout(buttons)
+        f.addRow(holder2)
+
+        self.status_label = hint("")
+        f.addRow(self.status_label)
+        box.setLayout(f)
+        layout.addWidget(box)
+
+        adv, adv_layout = advanced_box("Gelişmiş")
+        af = form()
+        self.lead_spin = QDoubleSpinBox()
+        self.lead_spin.setRange(0.0, 6.0)
+        self.lead_spin.setSingleStep(0.1)
+        self.lead_spin.setDecimals(1)
+        self.tail_spin = QDoubleSpinBox()
+        self.tail_spin.setRange(0.5, 8.0)
+        self.tail_spin.setSingleStep(0.1)
+        self.tail_spin.setDecimals(1)
+        self.duck_spin = QDoubleSpinBox()
+        self.duck_spin.setRange(-24.0, 0.0)
+        self.duck_spin.setSingleStep(0.5)
+        self.duck_spin.setDecimals(1)
+        af.addRow("Giriş payı (sn)", self.lead_spin)
+        af.addRow("Kuyruk (sn)", self.tail_spin)
+        af.addRow("Müzik ducking (dB)", self.duck_spin)
+        self.lock_check = QCheckBox("Süreyi elle ayarla (otomatik uzatma yok)")
+        adv_layout.addLayout(af)
+        adv_layout.addWidget(self.lock_check)
+        adv_layout.addWidget(hint("Süre = anlatım + giriş + kuyruk. Elle kilitlerseniz "
+                                  "video süresi sabit kalır."))
+        layout.addWidget(adv)
+        layout.addStretch(1)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll_wrap(page))
+
+        self.echo_slider.valueChanged.connect(self._on_echo)
+        self.enabled_check.toggled.connect(self._emit)
+        self.style_edit.textChanged.connect(self._emit)
+        self.lead_spin.valueChanged.connect(self._emit)
+        self.tail_spin.valueChanged.connect(self._emit)
+        self.duck_spin.valueChanged.connect(self._emit)
+        self.lock_check.toggled.connect(self._emit)
+
+    def _on_echo(self, value: int) -> None:
+        self.echo_label.setText(f"%{value}")
+        self._emit()
+
+    def set_status(self, text: str, error: bool = False) -> None:
+        self.status_label.setText(text)
+        self.status_label.setProperty("role", "error" if error else "hint")
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
+
+    def set_voice_warning(self, text: str) -> None:
+        self.voice_warning.setText(text)
+        self.voice_warning.setVisible(bool(text))
+
+    def load(self, project: Project, index: int = 0) -> None:
+        from ..services.narration_model import narration_text
+
+        spec = project.items[index] if project.items else VideoSpec()
+        narration = spec.narration
+        self._loading = True
+        try:
+            self.enabled_check.setChecked(bool(narration.enabled))
+            self.voice_label.setText(narration.voice or "Fola")
+            self.style_edit.setPlainText(narration.style)
+            self.echo_slider.setValue(int(round(narration.echo)))
+            self.echo_label.setText(f"%{int(round(narration.echo))}")
+            self.lead_spin.setValue(float(narration.lead_in))
+            self.tail_spin.setValue(float(narration.tail))
+            self.duck_spin.setValue(float(narration.duck_db))
+            self.lock_check.setChecked(bool(narration.duration_locked))
+            self.text_preview.setPlainText(
+                narration.spoken_text or narration_text(spec.text.title, spec.text.subtitle,
+                                                        spec.text.body))
+        finally:
+            self._loading = False
+
+    def collect(self, spec: VideoSpec) -> None:
+        narration = spec.narration
+        narration.enabled = self.enabled_check.isChecked()
+        narration.style = self.style_edit.toPlainText().strip()
+        narration.echo = float(self.echo_slider.value())
+        narration.lead_in = float(self.lead_spin.value())
+        narration.tail = float(self.tail_spin.value())
+        narration.duck_db = float(self.duck_spin.value())
+        narration.duration_locked = self.lock_check.isChecked()
+        narration.validate()
+
+
+# --------------------------------------------------------------------------- #
 # 6) Ayarlar
 # --------------------------------------------------------------------------- #
 class SettingsPanel(SectionPanel):
@@ -970,5 +1249,5 @@ class SettingsPanel(SectionPanel):
 
 
 __all__ = ["ContentPanel", "LookPanel", "MusicPanel", "DraftsPanel", "TemplatesPanel",
-           "SettingsPanel", "SectionPanel", "hint", "caption", "button", "form",
-           "page_layout", "advanced_box", "scroll_wrap", "theme"]
+           "NarrationPanel", "SettingsPanel", "SectionPanel", "hint", "caption", "button",
+           "form", "page_layout", "advanced_box", "scroll_wrap", "theme"]

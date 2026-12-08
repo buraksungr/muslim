@@ -98,7 +98,12 @@ except Exception:
 
 # Qt Multimedia eklentileri (medya arka uçları: windowsmediafoundation, ffmpeg).
 # PyInstaller'ın PySide6 kancası bunları çoğu zaman getirir; yine de açıkça
-# topluyoruz ki kurulu .exe'de "Ön dinle" sessiz kalmasın.
+# topluyoruz ki kurulu .exe'de "Ön dinle" ve video önizleme sessiz kalmasın.
+#
+# DİKKAT: ``binaries`` listesi burada **oluşturulur**; sonradan ``binaries = []``
+# ile sıfırlanırsa toplanan Qt6Multimedia* DLL'leri sessizce kaybolur (v1.1.0'da
+# bu hata vardı: döngü NameError'a düşüp yutuluyordu).
+binaries = []
 try:
     from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
@@ -115,7 +120,6 @@ try:
 except Exception as exc:  # pragma: no cover
     print(f"[spec] UYARI: Qt Multimedia eklentileri: {exc}")
 
-binaries = []
 try:
     binaries += collect_dynamic_libs("cv2")
 except Exception as exc:  # pragma: no cover

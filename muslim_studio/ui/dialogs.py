@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -108,21 +108,69 @@ class SettingsDialog(QDialog):
         cf_form.addRow(cf_test)
         api_layout.addWidget(cf_box)
 
-        gem_box = QGroupBox("Gemini — yalnızca başlık/açıklama/hashtag ve prompt önerisi (opsiyonel)")
+        gem_box = QGroupBox("Gemini — başlık/açıklama önerisi **ve seslendirme** (opsiyonel)")
         gem_form = QFormLayout(gem_box)
-        self.gemini_key = QLineEdit(self.settings.get("gemini_api_key", ""))
-        self.gemini_key.setEchoMode(QLineEdit.Password)
-        self.gemini_key.setPlaceholderText("Google AI Studio ücretsiz API anahtarı")
-        show_gem = QCheckBox("Göster")
-        show_gem.toggled.connect(
-            lambda on: self.gemini_key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
-        gem_form.addRow("API anahtarı:", self.gemini_key)
-        gem_row = QHBoxLayout()
-        gem_row.addWidget(show_gem)
-        gem_test = QPushButton("Bağlantıyı test et")
-        gem_test.clicked.connect(self._test_gemini)
-        gem_row.addWidget(gem_test, 1)
-        gem_form.addRow(self._wrap(gem_row))
+
+        # --- Birden fazla anahtar: liste + ekle/sil/sırala/test --------------- #
+        from ..services.keys import ApiKey, load_keys, mask
+
+        self._gemini_keys: list[ApiKey] = load_keys(self.settings)
+        gem_form.addRow(QLabel("API anahtarları (sıra = öncelik; kota dolan soğumaya alınır)"))
+        self.keys_list = QListWidget()
+        self.keys_list.setMinimumHeight(96)
+        self.keys_list.setSelectionMode(QListWidget.SingleSelection)
+        gem_form.addRow(self.keys_list)
+
+        add_row = QHBoxLayout()
+        add_row.setContentsMargins(0, 0, 0, 0)
+        self.new_key_edit = QLineEdit()
+        self.new_key_edit.setEchoMode(QLineEdit.Password)
+        self.new_key_edit.setPlaceholderText("Yeni anahtar (AIza…)")
+        self.new_key_label = QLineEdit()
+        self.new_key_label.setPlaceholderText("Etiket (ops.)")
+        self.new_key_label.setMaximumWidth(120)
+        add_key_btn = QPushButton("Ekle")
+        add_key_btn.clicked.connect(self._add_key)
+        add_row.addWidget(self.new_key_edit, 1)
+        add_row.addWidget(self.new_key_label)
+        add_row.addWidget(add_key_btn)
+        gem_form.addRow(self._wrap(add_row))
+
+        key_ops = QHBoxLayout()
+        key_ops.setContentsMargins(0, 0, 0, 0)
+        for label, slot in (("Yukarı", lambda: self._move_key(-1)),
+                            ("Aşağı", lambda: self._move_key(1)),
+                            ("Test et", self._test_selected_key),
+                            ("Tümünü test et", self._test_all_keys),
+                            ("Sil", self._remove_key)):
+            op = QPushButton(label)
+            op.clicked.connect(slot)
+            key_ops.addWidget(op)
+        gem_form.addRow(self._wrap(key_ops))
+        self.keys_status = QLabel("")
+        self.keys_status.setProperty("role", "hint")
+        self.keys_status.setWordWrap(True)
+        gem_form.addRow(self.keys_status)
+        gem_form.addRow(QLabel("Anahtarlar maskelenir; tam anahtar yalnızca bu bilgisayarda "
+                               "config.json içinde tutulur."))
+        self._refresh_keys_list()
+
+        # --- Freesound (telifsiz müzik araması için, opsiyonel) -------------- #
+        self.freesound_key = QLineEdit(self.settings.get("freesound_api_key", ""))
+        self.freesound_key.setEchoMode(QLineEdit.Password)
+        self.freesound_key.setPlaceholderText("Freesound API anahtarı (ücretsiz, opsiyonel)")
+        show_fs = QCheckBox("Göster")
+        show_fs.toggled.connect(
+            lambda on: self.freesound_key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+        fs_row = QHBoxLayout()
+        fs_row.setContentsMargins(0, 0, 0, 0)
+        fs_row.addWidget(self.freesound_key, 1)
+        fs_row.addWidget(show_fs)
+        gem_form.addRow("Freesound anahtarı:", self._wrap(fs_row))
+        gem_form.addRow(QLabel(
+            'Freesound: <a href="https://freesound.org/apiv2/apply/">'
+            "freesound.org/apiv2/apply</a> (ücretsiz). Boş bırakılırsa yalnızca "
+            "Openverse (anahtarsız) kullanılır."))
 
         # --- Model: API'den seçilir; koda sabitlenmez ---
         self.gemini_model_manual = QCheckBox("Modeli elle değiştir")
@@ -264,6 +312,115 @@ class SettingsDialog(QDialog):
         worker.start()
 
     # ------------------------------------------------------------------ #
+    # Çoklu anahtar yönetimi
+    # ------------------------------------------------------------------ #
+    def _first_key(self) -> str:
+        for entry in self._gemini_keys:
+            if entry.key:
+                return entry.key
+        return ""
+
+    def _refresh_keys_list(self) -> None:
+        import time
+
+        from ..services.keys import mask
+
+        now = time.time()
+        self.keys_list.clear()
+        for entry in self._gemini_keys:
+            label = entry.label.strip() or "anahtar"
+            cooldown = ""
+            if entry.cooldown_until > now:
+                remaining = int(entry.cooldown_until - now)
+                cooldown = f" · soğuma {remaining // 60} dk"
+            self.keys_list.addItem(f"{label} · {mask(entry.key)} · "
+                                   f"{entry.status_label()}{cooldown}")
+
+    def _add_key(self) -> None:
+        from ..services.keys import ApiKey, apply_status
+
+        raw = self.new_key_edit.text().strip()
+        if not raw:
+            self.keys_status.setText("Önce bir anahtar yazın.")
+            return
+        if any(entry.key == raw for entry in self._gemini_keys):
+            self.keys_status.setText("Bu anahtar zaten listede.")
+            return
+        entry = ApiKey(key=raw, label=self.new_key_label.text().strip())
+        apply_status([entry], raw, "unknown")
+        self._gemini_keys.append(entry)
+        self.new_key_edit.clear()
+        self.new_key_label.clear()
+        self.keys_status.setText("Anahtar eklendi (kaydetmeyi unutmayın).")
+        self._refresh_keys_list()
+
+    def _remove_key(self) -> None:
+        row = self.keys_list.currentRow()
+        if 0 <= row < len(self._gemini_keys):
+            removed = self._gemini_keys.pop(row)
+            self.keys_status.setText(f"Anahtar silindi: {removed.label or 'anahtar'}")
+            self._refresh_keys_list()
+
+    def _move_key(self, delta: int) -> None:
+        from ..services.keys import move
+
+        row = self.keys_list.currentRow()
+        if row < 0:
+            return
+        move(self._gemini_keys, row, delta)
+        self._refresh_keys_list()
+        self.keys_list.setCurrentRow(max(0, min(len(self._gemini_keys) - 1, row + delta)))
+
+    def _test_selected_key(self) -> None:
+        row = self.keys_list.currentRow()
+        if not (0 <= row < len(self._gemini_keys)):
+            self.keys_status.setText("Test için listeden bir anahtar seçin.")
+            return
+        self._run_key_test([self._gemini_keys[row]])
+
+    def _test_all_keys(self) -> None:
+        if not self._gemini_keys:
+            self.keys_status.setText("Liste boş — önce anahtar ekleyin.")
+            return
+        self._run_key_test(list(self._gemini_keys))
+
+    def _run_key_test(self, entries: list) -> None:
+        from ..services.gemini import GeminiClient, GeminiError, GeminiQuotaError
+        from ..services.keys import apply_status
+
+        self.keys_status.setText("Test ediliyor…")
+
+        def job(_ctx):
+            results = []
+            for entry in entries:
+                client = GeminiClient(entry.key)
+                try:
+                    client.test_connection()
+                    results.append((entry.key, "ok", ""))
+                except GeminiQuotaError as exc:
+                    results.append((entry.key, "quota", str(exc).splitlines()[0]))
+                except GeminiError as exc:
+                    results.append((entry.key, "invalid" if exc.kind == "auth" else "quota",
+                                    str(exc).splitlines()[0]))
+                except Exception as exc:          # noqa: BLE001
+                    results.append((entry.key, "unknown", f"{type(exc).__name__}: {exc}"))
+            return results
+
+        worker = FunctionWorker(job, parent=self)
+        worker.finished_ok.connect(lambda results: self._on_key_test(results, apply_status))
+        worker.failed.connect(lambda msg: self.keys_status.setText(msg.splitlines()[0]))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_key_test(self, results: list, apply_status) -> None:
+        quota_kind = ""
+        for key, status, note in results:
+            apply_status(self._gemini_keys, key, status, quota_kind=quota_kind, note=note)
+        summary = " · ".join(f"{status}" for _key, status, _note in results)
+        self.keys_status.setText("Test bitti: " + summary)
+        self._refresh_keys_list()
+
+    # ------------------------------------------------------------------ #
     def _save_gemini_model(self) -> str:
         """Kaydedilecek model: elle seçim → otomatikse testte bulunan → yoksa ''."""
         manual = self._chosen_gemini_model()
@@ -302,7 +459,7 @@ class SettingsDialog(QDialog):
 
     def _refresh_gemini_models(self) -> None:
         """Anahtarla modeller listesini getirir (generateContent destekleyenler)."""
-        key = self.gemini_key.text().strip()
+        key = self._first_key()
         if not key:
             self._set_status(self.gem_status, "Önce Gemini anahtarını girin.", error=True)
             return
@@ -333,7 +490,7 @@ class SettingsDialog(QDialog):
             + (" · " + " ".join(client.notices) if client.notices else ""))
 
     def _test_gemini(self) -> None:
-        key = self.gemini_key.text().strip()
+        key = self._first_key()
         if not key:
             self._set_status(self.gem_status, "Önce Gemini anahtarını girin.", error=True)
             return
@@ -376,11 +533,14 @@ class SettingsDialog(QDialog):
         label.style().polish(label)
 
     def _save(self) -> None:
+        from ..services.keys import save_keys
+
+        save_keys(self.settings, self._gemini_keys)         # eski tek anahtar da taşınır
         self.settings.update({
             "cloudflare_account_id": self.account_id.text().strip(),
             "cloudflare_api_token": self.api_token.text().strip(),
             "cloudflare_model": self.cf_model.currentText().strip(),
-            "gemini_api_key": self.gemini_key.text().strip(),
+            "freesound_api_key": self.freesound_key.text().strip(),
             "gemini_model": self._save_gemini_model(),
             "output_dir": self.output_dir.text().strip(),
             "crf": int(self.crf.value()),

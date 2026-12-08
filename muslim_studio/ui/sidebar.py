@@ -12,6 +12,7 @@ NAV_ITEMS = [
     ("content", "İçerik", "✎"),
     ("look", "Görünüm", "◉"),
     ("music", "Müzik", "♪"),
+    ("narration", "Seslendirme", "◍"),
     ("drafts", "Taslaklar", "❐"),
     ("templates", "Şablonlar", "◫"),
     ("settings", "Ayarlar", "⚙"),

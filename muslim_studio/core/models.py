@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:                      # yalnızca tür denetimi için
+    from ..services.narration_model import NarrationSpec
     from .music_model import MusicSpec
 
 SCHEMA_VERSION = 2
@@ -24,6 +25,13 @@ def _music_spec_class():
     from .music_model import MusicSpec
 
     return MusicSpec
+
+
+def _narration_spec_class():
+    """``NarrationSpec`` sınıfını tembel yükler."""
+    from ..services.narration_model import NarrationSpec
+
+    return NarrationSpec
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -186,9 +194,10 @@ class TextSpec:
     )
     color: str = "#F3E4C2"          # mermer/kehribar
     accent_color: str = "#C9A227"   # altın süs
-    title_size: int = 74
-    subtitle_size: int = 44
-    body_size: int = 52
+    #: Telefonda okunur varsayılanlar (1080×1920). Düzen bunların altına inmez.
+    title_size: int = 88
+    subtitle_size: int = 46
+    body_size: int = 56
     position: str = "right"         # right | center | left (hızlı ön ayar)
     align: str = "center"           # left | center | right
     #: Serbest konum (0..1). Boşsa ``position`` ön ayarı kullanılır. Kaydırınca dolar.
@@ -197,9 +206,11 @@ class TextSpec:
     safe_area: bool = False         # YouTube Shorts arayüz taşma alanı göstergesi
     font_family: str = "EB Garamond"
     font_weight: str = "regular"
-    line_spacing: float = 1.42
+    line_spacing: float = 1.35
     cursor: bool = True
     panel: bool = True
+    #: Metnin arkasına yumuşak gradyan karartma (okunabilirlik; panelden bağımsız)
+    scrim: bool = True
     panel_strength: float = 0.55
     ornament: bool = True
     shadow: bool = True
@@ -218,9 +229,9 @@ class TextSpec:
             self.font_family = "EB Garamond"
         if self.font_weight not in FONT_WEIGHTS:
             self.font_weight = "regular"
-        self.title_size = int(_clamp(self.title_size, 20, 160))
+        self.title_size = int(_clamp(self.title_size, 20, 200))
         self.subtitle_size = int(_clamp(self.subtitle_size, 16, 120))
-        self.body_size = int(_clamp(self.body_size, 20, 120))
+        self.body_size = int(_clamp(self.body_size, 20, 140))
         self.line_spacing = _clamp(self.line_spacing, 1.0, 2.2)
         self.panel_strength = _clamp(self.panel_strength, 0.0, 0.95)
         self.offset_x = _clamp(self.offset_x, -1.0, 1.0)
@@ -299,8 +310,10 @@ class VideoSpec:
     motion: MotionSpec = field(default_factory=MotionSpec)
     text: TextSpec = field(default_factory=TextSpec)
     audio: AudioSpec = field(default_factory=AudioSpec)
-    #: Arka plan müziği (yerleşik üretim / Lyria / kütüphane / yok)
+    #: Arka plan müziği (telifsiz arama / yerleşik / Lyria / kütüphane / yok)
     music: MusicSpec = field(default_factory=lambda: _music_spec_class()())
+    #: Seslendirme (Gemini 3.8 Flash TTS · yalnızca Fola)
+    narration: NarrationSpec = field(default_factory=lambda: _narration_spec_class()())
     overlay: OverlaySpec = field(default_factory=OverlaySpec)
     output_name: str = ""
 
@@ -312,6 +325,7 @@ class VideoSpec:
         self.text.validate()
         self.audio.validate()
         self.music.validate()
+        self.narration.validate()
         self.overlay.validate()
         if not self.name.strip():
             self.name = self.text.title.strip() or "Video"
