@@ -32,10 +32,12 @@ Hazır Windows sürümü — **Python kurmanız gerekmez**, FFmpeg ve fontlar pa
 Doğrulama (isteğe bağlı):
 
 ```bat
-ShortsStudio.exe --selftest --with-gui
+ShortsStudio.exe --selftest --with-gui --log selftest.log
 ```
 
-Çıktı `Sonuç: TÜM KONTROLLER GEÇTİ` ile bitiyorsa her şey hazırdır.
+`selftest.log` içinde `SELFTEST_RESULT=PASS` satırı varsa her şey hazırdır
+(`Sonuç: TÜM KONTROLLER GEÇTİ`). Exe konsolsuz derlendiği için sonucu `--log`
+ile dosyaya yazdırmak en güvenilir yoldur.
 
 ---
 
