@@ -39,6 +39,18 @@ if (Test-Path $log) { Remove-Item $log }
 # GUI alt sistemi: offscreen platform ile ekran/oturum gerektirmeden çalışsın
 $env:QT_QPA_PLATFORM = "offscreen"
 
+# 0a) GERCEK KULLANICI SENARYOSU: argumansiz acilis, pencere acilmali.
+#     (console=False + sys.stderr None cokmesini yakalayan asil test)
+$guiTest = Join-Path $PSScriptRoot "test_gui_launch.ps1"
+if (Test-Path $guiTest) {
+    Write-Host "=== GUI acilis testi (gercek kullanici senaryosu) ==="
+    & pwsh -NoProfile -File $guiTest -Exe $exe
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "GUI acilis testi BASARISIZ"
+        exit 1
+    }
+}
+
 # 0) En temel kontrol: exe hic aciliyor mu? (--version, GUI/arayuz yok)
 $verLog = Join-Path (Get-Location) "version-exe.log"
 if (Test-Path $verLog) { Remove-Item $verLog }

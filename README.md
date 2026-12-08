@@ -19,25 +19,20 @@ arka planla çalışmaya devam eder.
 
 ## İndir (en kolay yol)
 
-Hazır Windows sürümü — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
+Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[ShortsStudio-windows-x64.zip](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-windows-x64.zip)** dosyasını indirin
-   (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
-2. Zip'i **bir klasöre çıkarın** (tüm dosyalar birlikte kalmalı — exe tek başına taşınmaz).
-3. **`ShortsStudio.exe`** dosyasına çift tıklayın.
+1. **[ShortsStudio-Setup-1.0.1.exe](https://github.com/buraksungr/muslim/releases/latest/download/ShortsStudio-Setup-1.0.1.exe)**
+   dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
+2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
+   (`%LOCALAPPDATA%\Programs\ShortsStudio`).
+3. Kurulumun sonunda **"Shorts Studio'yu başlat"** işaretli gelir; bırakırsanız
+   uygulama hemen açılır. Sonrasında Başlat menüsü / masaüstü kısayolundan açabilirsiniz.
 
-> Windows SmartScreen "bilinmeyen yayımcı" uyarısı verirse: **Ek bilgi → Yine de çalıştır**.
-> Dosyaları taşımadan önce çıkarmanız yeterlidir.
+> **SmartScreen uyarısı:** Kurulum imzasız açık kaynak derlemesidir; Windows
+> "bilinmeyen yayımcı" diyebilir → **Ek bilgi → Yine de çalıştır**.
+> Kaldırmak için: **Ayarlar → Uygulamalar** veya Başlat menüsündeki *Shorts Studio'yu kaldır*.
 
-Doğrulama (isteğe bağlı):
-
-```bat
-ShortsStudio.exe --selftest --with-gui --log selftest.log
-```
-
-`selftest.log` içinde `SELFTEST_RESULT=PASS` satırı varsa her şey hazırdır
-(`Sonuç: TÜM KONTROLLER GEÇTİ`). Exe konsolsuz derlendiği için sonucu `--log`
-ile dosyaya yazdırmak en güvenilir yoldur.
+Sorun mu var? Günlük dosyası: `%LOCALAPPDATA%\ShortsStudio\logs\app.log`
 
 ---
 
@@ -50,7 +45,7 @@ ile dosyaya yazdırmak en güvenilir yoldur.
 5. [Arayüz rehberi](#5-arayüz-rehberi)
 6. [Video tasarımı ve efektler](#6-video-tasarımı-ve-efektler)
 7. [Proje dosyası ve çıktılar](#7-proje-dosyası-ve-çıktılar)
-8. [.exe paketleme](#8-exe-paketleme)
+8. [Kurulum paketi ve yayın](#8-kurulum-paketi-ve-yayın)
 9. [Mimari](#9-mimari)
 10. [Testler](#10-testler)
 11. [Sorun giderme](#11-sorun-giderme)
@@ -77,7 +72,7 @@ ile dosyaya yazdırmak en güvenilir yoldur.
 
 ## 2. Kurulum (Windows)
 
-> Hazır `.exe` paketini kullanacaksanız yukarıdaki [İndir](#i̇ndir-en-kolay-yol)
+> Hazır kurulumu kullanacaksanız yukarıdaki [İndir](#i̇ndir-en-kolay-yol)
 > bölümü yeterlidir; bu bölüm kaynaktan çalıştırmak/derlemek içindir.
 
 ### 2.0 Gereksinimler
@@ -128,9 +123,11 @@ Sonuç: TÜM KONTROLLER GEÇTİ
 | Ayarlar (API anahtarları dahil) | `%APPDATA%\ShortsStudio\config.json` |
 | Arka plan kütüphanesi | `%APPDATA%\ShortsStudio\backgrounds\` |
 | Varsayılan çıktı | `%APPDATA%\ShortsStudio\output\` |
+| **Günlükler** | `%LOCALAPPDATA%\ShortsStudio\logs\app.log` (döner: 2 MB × 4) |
 
-Depodan çalıştırırken bu klasörler `userdata/` altında oluşur
-(`SHORTS_STUDIO_HOME` ortam değişkeniyle değiştirilebilir).
+Program klasörüne **hiçbir şey yazılmaz** (kurulum klasörü salt okunur olabilir).
+Depodan çalıştırırken de aynı `%APPDATA%` yolu kullanılır; `SHORTS_STUDIO_HOME`
+ortam değişkeni tüm kullanıcı verisi yolunu değiştirir (testler/CI kullanır).
 
 ---
 
@@ -295,51 +292,62 @@ output/
 
 ---
 
-## 8. .exe paketleme
+## 8. Kurulum paketi ve yayın
 
 ### 8.1 GitHub Actions ile otomatik sürüm (önerilen)
 
-`.github/workflows/release.yml` üç iş yapar:
+`.github/workflows/release.yml`:
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.0.0`) | Testler → derleme → **GitHub Release** + `ShortsStudio-windows-x64.zip` + artifact |
-| **workflow_dispatch** (elle) | Testler → derleme → zip **artifact** olarak yüklenir |
+| `v*` biçiminde **tag push** (örn. `v1.0.1`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `ShortsStudio-Setup-<sürüm>.exe`** |
+| **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
-Akış: `windows-latest` + Python 3.11 → `checkout` → `setup-python` (pip cache) →
-`pip install -r requirements.txt` + `pytest`/`pyinstaller` → **`pytest -m "not slow"`** →
-`build_windows.bat /ci` (spec ile derleme) → içerik doğrulama (exe, FFmpeg, fontlar,
-`qwindows.dll`) → **smoke test: `ShortsStudio.exe --selftest --with-gui` çıkışı 0** →
-`Compress-Archive` → artifact → tag ise `softprops/action-gh-release`
-(`generate_release_notes: true`, `permissions: contents: write`).
+Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
+`build_windows.bat /ci` (PyInstaller `dist\ShortsStudio`) → içerik doğrulama →
+**gerçek kullanıcı senaryosu** (argümansız açılış: 15 sn sonra süreç ayakta,
+`MainWindowHandle != 0`, günlükte `Traceback` yok) → `--selftest` →
+`choco install innosetup` → `ISCC.exe /DAppVersion=<sürüm>` →
+**kurulum testi**: `/VERYSILENT /DIR=...` ile geçici klasöre kur → kurulu exe'yi
+aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiğini doğrula →
+`softprops/action-gh-release` (yalnızca setup exe).
 
-Yeni sürüm çıkarmak için:
+Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-git tag v1.0.1
-git push origin v1.0.1
+REM shorts_studio/__init__.py içinde APP_VERSION = "1.0.2"
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
-### 8.2 Yerelde paketleme
+CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
+
+### 8.2 Yerelde paketleme (geliştirici)
 
 ```bat
 build_windows.bat            REM etkileşimli (sonunda pause)
 build_windows.bat /ci        REM CI modu: pause yok, hata kodlarıyla çıkar
 ```
 
-Betik: sanal ortam → `requirements-dev.txt` → FFmpeg ikilisini önceden indir →
-`--selftest` → `pyinstaller shorts_studio.spec` → paketi test et.
+Sonuç: **`dist\ShortsStudio\ShortsStudio.exe`** (tek klasör; tüm DLL'ler ve `_internal` yanında).
 
-Sonuç: **`dist\ShortsStudio\ShortsStudio.exe`** (tek klasör; tüm DLL'ler yanında).
-Klasörün tamamını kopyalayarak başka makineye taşıyabilirsiniz (Python gerekmez).
+### 8.3 Yerelde kurulum exe'si (Inno Setup)
 
-* Fontlar (`assets/fonts`) ve FFmpeg ikilisi pakete dahildir.
-* `console=False` → konsol penceresi açılmaz.
-* Elle: `pyinstaller shorts_studio.spec --noconfirm --clean`
-* Tek dosya (.exe) isterseniz `shorts_studio.spec` içindeki notu izleyin
-  (açılış yavaşlar, FFmpeg her açılışta geçici klasöre çıkarılır).
+```bat
+REM 1) PyInstaller paketi
+build_windows.bat /ci
 
----
+REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.1 installer\ShortsStudio.iss
+```
+
+Çıktı: `installer\out\ShortsStudio-Setup-1.0.1.exe`
+
+Kurulum betiği (`installer/ShortsStudio.iss`) özellikleri: yönetici izni gerekmez
+(`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\ShortsStudio`,
+`lzma2/ultra64` sıkıştırma, Türkçe + İngilizce arayüz, Başlat menüsü kısayolu,
+isteğe bağlı masaüstü kısayolu (varsayılan işaretli), kurulum sonunda
+"Shorts Studio'yu başlat" ve kaldırıcı.
 
 ## 9. Mimari
 
@@ -415,8 +423,9 @@ daktilo zamanlamasının %75'te bitmesi, JSON gidiş-dönüş, FFmpeg çıktıs�
 | Türkçe harfler kutu görünüyor | `python -m shorts_studio --selftest` ile font kontrolü yapın; `assets/fonts` klasörü eksik olmamalı. |
 | Render çok yavaş | Ayarlar → Kodlayıcı hızı `veryfast`, CRF 20–22, önizleme kalitesi `low`. |
 | Önizleme boş | `Ctrl+P`; önizleme ilk seferde ~3 sn, sonra ~0,3 sn (önbellek). |
-| `.exe` başlamıyor | Zip'i **çıkararak** çalıştırın (zip içinden çalıştırmayın). Sessiz kaldıysa `ShortsStudio.exe --selftest --with-gui > log.txt 2>&1` ile günlüğe bakın (exe konsolsuz derlenmiştir). Antivirüs karantinası da olabilir. |
+| `.exe` başlamıyor | Önce **`%LOCALAPPDATA%\ShortsStudio\logs\app.log`** dosyasına bakın. Yoksa kurulumu onarın (kurulumu yeniden çalıştırın) veya `ShortsStudio.exe --selftest --with-gui --log selftest.log` çalıştırın. Antivirüs karantinası da olabilir. |
 | SmartScreen uyarısı | İmzasız açık kaynak derlemesi olduğu için normaldir: **Ek bilgi → Yine de çalıştır**. |
+| Başlatınca hata penceresi çıkıyor | Pencere günlük dosyasının yolunu gösterir; o dosyayı [issue](https://github.com/buraksungr/muslim/issues) olarak paylaşın. |
 | Ses eklenmiyor | `.mp3/.wav/.m4a/.aac/.ogg/.opus/.flac` desteklenir; dosya bozuksa uyarı verilip sessiz devam edilir. |
 
 ---

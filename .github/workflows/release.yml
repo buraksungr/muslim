@@ -1,13 +1,16 @@
 name: Release (Windows)
 
 # Tetikleyiciler:
-#   * v* biçimindeki tag push'ları  → test + derle + GitHub Release (zip yüklenir)
-#   * workflow_dispatch (elle)      → test + derle + zip'i artifact olarak yükler
+#   * v* biçimindeki tag push'ları → test + derle + kurulum exe'si + GitHub Release
+#   * workflow_dispatch (elle)     → aynı hat; Setup exe artifact olarak yüklenir
+#
+# Yayın çıktısı SADECE kurulum dosyasıdır: ShortsStudio-Setup-<sürüm>.exe
+# (zip üretilmez/yüklenmez; kaynak paketi PyInstaller klasörüdür.)
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}   # elle: test + derle + zip artifact (tag yoksa Release oluşmaz)
+  workflow_dispatch: {}
 
 permissions:
   contents: write   # Release oluşturmak / asset yüklemek için
@@ -19,7 +22,8 @@ env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: "utf-8"
   APP_NAME: ShortsStudio
-  ZIP_NAME: ShortsStudio-windows-x64.zip
+  # Kurulum testlerinde uygulama günlükleri buraya yazılır (SETUP_LOG_DIR)
+  SETUP_LOG_DIR: ${{ github.workspace }}\setup-logs
 
 concurrency:
   group: release-${{ github.ref }}
@@ -27,13 +31,27 @@ concurrency:
 
 jobs:
   build:
-    name: Windows derleme + smoke test
+    name: Windows derleme + kurulum testi
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Depoyu al (checkout)
         uses: actions/checkout@v4
+
+      - name: Sürümü belirle (tag → semver)
+        id: ver
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref_name }}"
+          if ($ref -like "v*") { $ver = $ref.Substring(1) } else { $ver = "" }
+          # Tag yoksa (elle çalıştırma) kaynaktaki sürümü kullan
+          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+$') {
+            $ver = (python -c "import re,pathlib;print(re.search(r'APP_VERSION = \"([^\"]+)\"', pathlib.Path('shorts_studio/__init__.py').read_text(encoding='utf-8')).group(1))")
+          }
+          Write-Host "Sürüm: $ver"
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "setup=ShortsStudio-Setup-$ver.exe" >> $env:GITHUB_OUTPUT
 
       - name: Python ${{ env.PYTHON_VERSION }} kur
         uses: actions/setup-python@v5
@@ -49,7 +67,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt   # testler + PyInstaller 6.x pinli
-          python -m pip freeze > pip-freeze.txt
           python -m pip list --format=columns | Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pyinstaller|pytest"
 
       - name: FFmpeg ikilisini indir (imageio-ffmpeg)
@@ -69,13 +86,12 @@ jobs:
           python -m pytest -m "not slow" -rA -q 2>&1 | Tee-Object -FilePath pytest.log
           $rc = $LASTEXITCODE
           if ($rc -ne 0) {
-            # Hata ayrıntılarını annotation olarak yayınla.
-            # Not: workflow komutları tek satırdır → satır sonları %0A olarak kodlanır.
+            # Hata ayrıntılarını annotation olarak yayınla (satır sonları %0A).
             $key = Select-String -Path pytest.log -Pattern "^(FAILED|ERROR)|^E  |^E\s|assert" |
                    Select-Object -First 40 | ForEach-Object { $_.Line.Trim() }
             if (-not $key) { $key = (Get-Content pytest.log -Tail 40) }
             $msg = ($key -join "%0A")
-            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")   # % kaçışı sonra düzelt
+            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")
             if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
             Write-Host "::error title=Pytest-hatasi::$msg"
           }
@@ -90,10 +106,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Paketle (build_windows.bat / shorts_studio.spec)
+      - name: Uygulama sürümü = tag sürümü mü?
         shell: pwsh
         run: |
-          # Çıktıyı dosyaya al: hata durumunda annotation olarak yayınlanacak
+          $src = python -c "import sys; sys.path.insert(0,'.'); from shorts_studio import APP_VERSION; print(APP_VERSION)"
+          Write-Host "Kaynak sürümü: $src · Beklenen: ${{ steps.ver.outputs.version }}"
+          if ($src -ne "${{ steps.ver.outputs.version }}") {
+            Write-Host "::error title=Surum-uyumsuzlugu::shorts_studio/__init__.py APP_VERSION=$src, tag=${{ steps.ver.outputs.version }}"
+            exit 1
+          }
+
+      - name: Paketle (PyInstaller — dist\ShortsStudio)
+        shell: pwsh
+        run: |
           cmd /c "build_windows.bat /ci 2>&1" | Tee-Object -FilePath build.log
           $rc = $LASTEXITCODE
           if ($rc -ne 0) {
@@ -112,70 +137,149 @@ jobs:
         shell: pwsh
         run: |
           python tools/verify_bundle.py "dist\${env:APP_NAME}"
-          $dist = "dist\${env:APP_NAME}"
-          $mb = [math]::Round((Get-ChildItem $dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $mb = [math]::Round((Get-ChildItem "dist\${env:APP_NAME}" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           Write-Host "Paket boyutu: $mb MB"
 
-      - name: "Smoke test: ShortsStudio.exe --selftest (0 ile bitmeli)"
+      - name: "Klasördeki exe: gerçek kullanıcı senaryosu (argümansız açılış)"
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/test_gui_launch.ps1 -Exe "dist\${env:APP_NAME}\${env:APP_NAME}.exe"
+
+      - name: "Klasördeki exe: --selftest (0 ile bitmeli)"
         shell: pwsh
         run: pwsh -NoProfile -File tools/smoke_test_exe.ps1 -DistDir "dist\${env:APP_NAME}"
 
-      - name: dist\ShortsStudio klasörünü zip'le
+      - name: Inno Setup kur
         shell: pwsh
         run: |
-          $zip = "$env:ZIP_NAME"
-          if (Test-Path $zip) { Remove-Item $zip }
-          Compress-Archive -Path "dist\$env:APP_NAME\*" -DestinationPath $zip -CompressionLevel Optimal
-          $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
-          Write-Host "Zip hazır: $zip ($size MB)"
-          # İçerik kontrolü: exe zip kökünde olmalı
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $entries = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)).Entries | Select-Object -ExpandProperty FullName
-          if ($entries -notcontains "$env:APP_NAME.exe") { throw "Zip içinde $env:APP_NAME.exe yok (kök)" }
-          Write-Host ("Zip içindeki dosya sayısı: " + $entries.Count)
+          choco install innosetup -y --no-progress
+          $iscc = (Get-ChildItem "C:\Program Files (x86)\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source }
+          if (-not $iscc) { throw "ISCC.exe bulunamadi" }
+          Write-Host "ISCC: $iscc"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
 
-      - name: Artifact yükle (her çalıştırmada)
+      - name: Kurulum exe'sini derle (ISCC /DAppVersion)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          & "$env:ISCC" "/DAppVersion=$ver" "installer\ShortsStudio.iss" 2>&1 |
+            Tee-Object -FilePath iscc.log
+          if ($LASTEXITCODE -ne 0) {
+            $text = Get-Content iscc.log -Raw
+            $key = ($text -split "`r?`n") | Where-Object { $_ -match "(?i)error|warning: " } | Select-Object -First 25
+            $msg = ($key -join "%0A").Replace("%", "%25").Replace("%250A", "%0A")
+            Write-Host "::error title=Inno-Setup-hatasi::$msg"
+            exit 1
+          }
+          $setup = "installer\out\ShortsStudio-Setup-$ver.exe"
+          if (-not (Test-Path $setup)) { throw "Kurulum dosyasi olusmadi: $setup" }
+          $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+          Write-Host "Kurulum hazır: $setup ($size MB)"
+
+      - name: "Kurulum testi: sessiz kur → kurulu exe → sessiz kaldır"
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $setup = "installer\out\ShortsStudio-Setup-$ver.exe"
+          $target = Join-Path $env:RUNNER_TEMP "ShortsStudioInstalled"
+          $logs = $env:SETUP_LOG_DIR
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+
+          Write-Host "=== 1) Sessiz kurulum: $target ==="
+          $p = Start-Process -FilePath $setup -PassThru -Wait `
+               -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$target")
+          Write-Host "Kurulum cikis kodu: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "Kurulum basarisiz (kod $($p.ExitCode))" }
+
+          $installedExe = Join-Path $target "ShortsStudio.exe"
+          if (-not (Test-Path $installedExe)) { throw "Kurulu exe yok: $installedExe" }
+          Write-Host "Kurulu exe: $installedExe"
+
+          Write-Host "=== 2) Kurulu exe icerigi ==="
+          python tools/verify_bundle.py $target
+
+          Write-Host "=== 3) Kurulu exe: gercek kullanici senaryosu ==="
+          & pwsh -NoProfile -File tools/test_gui_launch.ps1 -Exe $installedExe -LogDir $logs
+          if ($LASTEXITCODE -ne 0) { throw "Kurulu exe GUI acilis testi basarisiz" }
+
+          Write-Host "=== 4) Kurulu exe: --selftest ==="
+          & pwsh -NoProfile -File tools/smoke_test_exe.ps1 -DistDir $target
+          if ($LASTEXITCODE -ne 0) { throw "Kurulu exe selftest basarisiz" }
+
+          Write-Host "=== 5) Sessiz kaldirma ==="
+          $uninst = Join-Path $target "unins000.exe"
+          if (-not (Test-Path $uninst)) {
+            $uninst = (Get-ChildItem $target -Filter "unins*.exe" | Select-Object -First 1).FullName
+          }
+          if (-not $uninst) { throw "Kaldirici bulunamadi" }
+          Write-Host "Kaldirici: $uninst"
+          $u = Start-Process -FilePath $uninst -PassThru -Wait `
+               -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+          Write-Host "Kaldirma cikis kodu: $($u.ExitCode)"
+          if ($u.ExitCode -ne 0) { throw "Kaldirma basarisiz (kod $($u.ExitCode))" }
+
+          Start-Sleep -Seconds 3
+          $leftExe = Test-Path $installedExe
+          $leftDir = Test-Path $target
+          Write-Host "Kaldirma sonrasi: exe=$leftExe klasor=$leftDir"
+          if ($leftExe) { throw "Kaldirma sonrasi exe hala duruyor: $installedExe" }
+          if ($leftDir) {
+            $remaining = Get-ChildItem $target -Recurse -ErrorAction SilentlyContinue
+            if ($remaining.Count -gt 0) {
+              Write-Host ("Kalan dosyalar: " + ($remaining.Name -join ", "))
+              throw "Kaldirma sonrasi klasor temizlenmedi ($($remaining.Count) oge)"
+            }
+          }
+          Write-Host "KURULUM TESTI GECTI: kur → calistir → kaldir temiz."
+
+      - name: Setup exe'sini artifact olarak yükle
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.APP_NAME }}-windows-x64
-          path: ${{ env.ZIP_NAME }}
+          name: ShortsStudio-Setup-${{ steps.ver.outputs.version }}
+          path: installer/out/ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe
           if-no-files-found: error
           retention-days: 30
 
-      - name: Derleme + smoke test günlüklerini artifact'a ekle
+      - name: Derleme + test günlüklerini artifact'a ekle
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
           path: |
             build.log
+            iscc.log
             smoke.log
             selftest-exe.log
+            version-exe.log
+            setup-logs/app.log*
             build/selftest.log
             build/ShortsStudio/warn-ShortsStudio.txt
-            build/ShortsStudio/xref-ShortsStudio.html
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: GitHub Release'e yükle (yalnızca tag push'larında)
+      - name: GitHub Release'e yükle (yalnızca tag push'larında, SADECE setup exe)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP_NAME }}
-          name: "Shorts Studio ${{ github.ref_name }}"
+          files: installer/out/ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe
+          name: "Shorts Studio ${{ steps.ver.outputs.version }}"
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            ## Shorts Studio ${{ github.ref_name }} — Windows (x64)
+            ## Shorts Studio ${{ steps.ver.outputs.version }} — Windows (x64)
 
             1080×1920 / 30 FPS YouTube Shorts üretici. Tamamen **ücretsiz** araçlarla çalışır.
 
-            ### İndir
-            1. Aşağıdaki **ShortsStudio-windows-x64.zip** dosyasını indirin.
-               (Alternatif: Actions çalıştırmasının *artifact* bölümünden de indirilebilir.)
-            2. Zip'i bir klasöre çıkarın (tüm dosyaları birlikte tutun).
-            3. `ShortsStudio.exe` dosyasını çalıştırın.
+            ### Kurulum
+            1. Aşağıdaki **ShortsStudio-Setup-${{ steps.ver.outputs.version }}.exe** dosyasını indirin.
+            2. Çalıştırın (yönetici izni gerekmez).
+            3. Kurulum bitince **"Shorts Studio'yu başlat"** işaretli gelir; kurulum hemen açılır.
 
             Python kurmanız gerekmez; FFmpeg ve fontlar pakete dahildir.
+            Ayarlar `%APPDATA%\ShortsStudio`, günlükler `%LOCALAPPDATA%\ShortsStudio\logs` altında tutulur.
+
+            > SmartScreen "bilinmeyen yayımcı" uyarısı verirse: **Ek bilgi → Yine de çalıştır**
+            > (kurulum imzasız açık kaynak derlemesidir).
+
             Ayrıntılı kullanım: [README](https://github.com/${{ github.repository }}#readme)
