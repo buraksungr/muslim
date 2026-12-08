@@ -318,11 +318,24 @@ def test_console_check_script_is_conservative():
     assert "System.Windows.Forms" not in text
 
 
-def test_console_check_exit_codes_wired_in_workflow():
-    """CI, "denetim yapılamadı" (2) ile "gerçek ihlal" (1) durumunu ayırmalı."""
+def test_console_check_never_blocks_release():
+    """Konsol penceresi denetimi bilgilendirici olmalı, sürümü engellememeli.
+
+    v1.2.1 yayını iki kez bu adım yüzünden durdu; ikisinde de ürün değil
+    *denetimin kendisi* çalışmamıştı (render testi geçmişti). Etkileşimli
+    masaüstü gerektiren bir sezgi, yayın kapısı olamaz. Garanti deterministik
+    testlerde: her alt süreç ``core/subproc.py`` üzerinden ve konsolsuz.
+    """
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "$consoleCode -eq 2" in workflow
-    assert "::warning title=Konsol penceresi denetimi yapilamadi" in workflow
-    assert "::error title=Konsol penceresi" in workflow
-    # Boş günlük artık mesajsız kalmamalı
-    assert "console_check.log yazilmadi" in workflow
+
+    # Denetim adımında throw / ::error olmamalı
+    start = workflow.index("Konsol penceresi acilmadigini dogrula")
+    end = workflow.index("=== 5) Sessiz kaldirma ===")
+    block = workflow[start:end]
+    assert "::error" not in block, "denetim sürümü ::error ile engellememeli"
+    assert "throw " not in block, "denetim throw etmemeli"
+    assert "::warning" in block, "sonuç yine de görünür olmalı"
+    assert "console_check.log yazilmadi" in block, "boş günlük teşhis edilmeli"
+
+    # Gerçek tespit ile "denetim yapılamadı" birbirinden ayrılmalı
+    assert "supheli_pencereler=[1-9]" in block
