@@ -25,7 +25,10 @@ function Emit-Error([string]$title, [string]$message) {
     Write-Host "::error title=$title::$flat"
 }
 
-$exe = Join-Path (Join-Path (Get-Location) $DistDir) "$ExeName.exe"
+# $DistDir mutlak da olabilir (kurulum testi geçici klasör verir)
+if ([System.IO.Path]::IsPathRooted($DistDir)) { $distPath = $DistDir }
+else { $distPath = Join-Path (Get-Location) $DistDir }
+$exe = Join-Path $distPath "$ExeName.exe"
 Write-Host "Exe: $exe"
 if (-not (Test-Path $exe)) {
     Emit-Error "Exe-smoke-test" "Exe bulunamadi: $exe"
@@ -93,8 +96,8 @@ if (Test-Path $log) {
 } else {
     Write-Host "selftest-exe.log OLUSMADI (exe acilmadan coktu olabilir)"
     Write-Host "dist icerigi:"
-    Get-ChildItem $DistDir | Select-Object Name, Length | Format-Table | Out-String | Write-Host
-    $internal = Join-Path $DistDir "_internal"
+    Get-ChildItem $distPath | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+    $internal = Join-Path $distPath "_internal"
     if (Test-Path $internal) {
         Write-Host "_internal icerigi (ilk 40):"
         Get-ChildItem $internal | Select-Object -First 40 Name | Format-Table | Out-String | Write-Host
