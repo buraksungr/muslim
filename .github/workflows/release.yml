@@ -173,6 +173,7 @@ jobs:
 
             ### İndir
             1. Aşağıdaki **ShortsStudio-windows-x64.zip** dosyasını indirin.
+               (Alternatif: Actions çalıştırmasının *artifact* bölümünden de indirilebilir.)
             2. Zip'i bir klasöre çıkarın (tüm dosyaları birlikte tutun).
             3. `ShortsStudio.exe` dosyasını çalıştırın.
 
