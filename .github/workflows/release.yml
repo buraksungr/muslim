@@ -214,22 +214,36 @@ jobs:
           Write-Host "=== 4b) Kurulu exe: --render-test (gercek uctan uca render) ==="
           # v1.1.0: "cv2 arithm.cpp" çökmesi bu adımda yakalanır — her arka plan
           # modu + müzik gerçekten kodlanır ve FFmpeg ile doğrulanır.
+          #
+          # DİKKAT: exe "pencere uygulaması" (console=False) olduğu için PowerShell
+          # onu ASENKRON başlatır → $LASTEXITCODE bir ÖNCEKİ komutun kodu olur
+          # (ilk denemede "kod 0 ama PASS yok" böyle oldu). Start-Process -Wait ile
+          # hem bekle hem gerçek çıkış kodunu al.
           $renderLog = Join-Path $logs "render_test.log"
+          if (Test-Path $renderLog) { Remove-Item $renderLog -Force }
           $rtOut = Join-Path $env:RUNNER_TEMP "rendertest"
-          & $installedExe --render-test --render-out $rtOut --log $renderLog
-          $rtCode = $LASTEXITCODE
+          $rt = Start-Process -FilePath $installedExe -PassThru -Wait -NoNewWindow `
+                -ArgumentList @("--render-test", "--render-out", $rtOut, "--log", $renderLog)
+          $rtCode = $rt.ExitCode
+          Start-Sleep -Seconds 2
           $rtText = if (Test-Path $renderLog) { Get-Content $renderLog -Raw } else { "" }
+          if (-not $rtText) {
+            # --log yazılamadıysa exe'nin kendi günlüğüne bak
+            $appLog = Join-Path $env:APPDATA "MuslimStudio\logs\app.log"
+            if (Test-Path $appLog) { $rtText = Get-Content $appLog -Raw -Tail 200 }
+          }
           Write-Host $rtText
           if ($rtCode -ne 0 -or $rtText -notmatch "RENDER_TEST_RESULT=PASS") {
             $key = ($rtText -split "`r?`n") |
                    Where-Object { $_ -match "\[X\]|HATA|Sorun|Traceback|error" } |
                    Select-Object -First 20
             $msg = ($key -join "%0A").Replace("%", "%25").Replace("%250A", "%0A")
-            if (-not $msg) { $msg = "render-test basarisiz (kod $rtCode)" }
+            if (-not $msg) { $msg = "render-test basarisiz (kod $rtCode); log: $renderLog" }
             if ($msg.Length -gt 3000) { $msg = $msg.Substring(0, 3000) }
             Write-Host "::error title=Render-test::$msg"
             throw "Kurulu exe render testi basarisiz (kod $rtCode)"
           }
+          Write-Host "RENDER TESTI GECTI."
 
           Write-Host "=== 5) Sessiz kaldirma ==="
           $uninst = Join-Path $target "unins000.exe"
