@@ -44,10 +44,14 @@ jobs:
         shell: pwsh
         run: |
           $ref = "${{ github.ref_name }}"
-          if ($ref -like "v*") { $ver = $ref.Substring(1) } else { $ver = "" }
-          # Tag yoksa (elle çalıştırma) kaynaktaki sürümü kullan
-          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+$') {
-            $ver = (python -c "import re,pathlib;print(re.search(r'APP_VERSION = \"([^\"]+)\"', pathlib.Path('shorts_studio/__init__.py').read_text(encoding='utf-8')).group(1))")
+          $ver = ""
+          if ($ref -like "v*") { $ver = $ref.Substring(1) }
+          # Tag yoksa (elle çalıştırma) kaynaktaki sürümü kullan (PowerShell ile, Python gerekmez)
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            $line = Select-String -Path "shorts_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 |
+                    Select-Object -First 1
+            if (-not $line) { throw "APP_VERSION bulunamadi" }
+            $ver = $line.Matches[0].Groups[1].Value
           }
           Write-Host "Sürüm: $ver"
           "version=$ver" >> $env:GITHUB_OUTPUT
@@ -109,7 +113,8 @@ jobs:
       - name: Uygulama sürümü = tag sürümü mü?
         shell: pwsh
         run: |
-          $src = python -c "import sys; sys.path.insert(0,'.'); from shorts_studio import APP_VERSION; print(APP_VERSION)"
+          $line = Select-String -Path "shorts_studio/__init__.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -Encoding utf8 | Select-Object -First 1
+          $src = $line.Matches[0].Groups[1].Value
           Write-Host "Kaynak sürümü: $src · Beklenen: ${{ steps.ver.outputs.version }}"
           if ($src -ne "${{ steps.ver.outputs.version }}") {
             Write-Host "::error title=Surum-uyumsuzlugu::shorts_studio/__init__.py APP_VERSION=$src, tag=${{ steps.ver.outputs.version }}"
