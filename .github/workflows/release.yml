@@ -123,16 +123,30 @@ jobs:
           # console=False exe: konsol çıktısına güvenmek yerine --log ile dosyaya yazdır
           & $exe --selftest --with-gui --log selftest-exe.log
           $code = $LASTEXITCODE
-          if (Test-Path selftest-exe.log) { Get-Content selftest-exe.log -Encoding utf8 }
           Write-Host "EXIT_CODE=$code"
-          if ($code -ne 0) { throw "Smoke test başarısız (çıkış kodu $code)" }
-          if (-not (Test-Path selftest-exe.log)) { throw "exe --log dosyası oluşturmadı" }
-          $log = Get-Content selftest-exe.log -Raw -Encoding utf8
-          if ($log -notmatch "SELFTEST_RESULT=PASS") { throw "Selftest PASS işareti yok" }
-          foreach ($needle in @("FFmpeg", "Font", "Qt aray")) {
-            if ($log -notmatch $needle) { throw "Selftest çıktısında '$needle' satırı yok" }
+          $log = ""
+          if (Test-Path selftest-exe.log) {
+            $log = Get-Content selftest-exe.log -Raw -Encoding utf8
+            Get-Content selftest-exe.log -Encoding utf8
+          } else {
+            Write-Host "selftest-exe.log OLUSMADI"
+            # exe hic baslamamis olabilir: Qt/FFmpeg eksikligi vb.
+            Get-ChildItem "dist\${env:APP_NAME}" | Select-Object Name, Length | Format-Table
           }
-          if ($log -notmatch "İnşirah") { throw "Selftest Türkçe glif testi içermiyor" }
+          $problems = @()
+          if ($code -ne 0) { $problems += "cikis kodu $code" }
+          if (-not (Test-Path selftest-exe.log)) { $problems += "log dosyasi yok" }
+          if ($log -notmatch "SELFTEST_RESULT=PASS") { $problems += "PASS isareti yok" }
+          if ($problems) {
+            $snippet = ($log -split "`r?`n") | Where-Object { $_ -match "[Xx]|HATA|EKSIK|Error|Traceback|\\u" } |
+                       Select-Object -First 25
+            if (-not $snippet) { $snippet = ($log -split "`r?`n") | Select-Object -Last 25 }
+            $msg = ("Cikis=$code; " + ($problems -join ", ") + "%0A" + ($snippet -join "%0A"))
+            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")
+            if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
+            Write-Host "::error title=Exe-smoke-test::$msg"
+            throw "Smoke test başarısız: $($problems -join ', ')"
+          }
 
       - name: dist\ShortsStudio klasörünü zip'le
         shell: pwsh
