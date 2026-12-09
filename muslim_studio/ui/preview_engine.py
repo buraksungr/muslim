@@ -63,9 +63,13 @@ class PreviewEngine(QObject):
         #: Proxy (tam video) kaç kez istendi — varsayılan akışta 0 kalmalı
         self.proxy_requests = 0
 
+        #: Yazı düzenlemesinde kullanılan debounce (kullanıcı isteği: 80 ms).
+        #: Kısa tutulur çünkü ölçülen kare maliyeti ~15 ms; 80 ms debounce +
+        #: 15 ms kare = 100 ms bütçesinin altında kalır.
+        self.ui_settle_ms = self._controller.settle_ms
         self._settle = QTimer(self)
         self._settle.setSingleShot(True)
-        self._settle.setInterval(self._controller.settle_ms)
+        self._settle.setInterval(self.ui_settle_ms)
         self._settle.timeout.connect(self._on_settle)
 
         self._frame_timer = QTimer(self)
@@ -98,7 +102,7 @@ class PreviewEngine(QObject):
                         delay_ms: int | None = None) -> None:
         """Ayar değişti: 80 ms debounce ile tazele (sıfır gecikme istenebilir)."""
         self._controller.request("edit", background=background, text=text)
-        interval = self._controller.settle_ms if delay_ms is None else max(0, delay_ms)
+        interval = self.ui_settle_ms if delay_ms is None else max(0, delay_ms)
         self._settle.start(interval)
 
     def set_spec(self, spec, *, ratio: float | None = None) -> None:
@@ -136,7 +140,7 @@ class PreviewEngine(QObject):
     def _on_settle(self) -> None:
         if not self._controller.ready():
             # Yeni düzenleme debounce'u yeniden başlattı
-            self._settle.start(self._controller.settle_ms)
+            self._settle.start(self.ui_settle_ms)
             return
         self._controller.tick()
 

@@ -504,8 +504,13 @@ class _LineLayer:
 class TextOverlay:
     """Düzen + daktilo efektini karelere uygular."""
 
-    def __init__(self, spec: TextSpec, width: int, height: int, duration: float):
+    def __init__(self, spec: TextSpec, width: int, height: int, duration: float, *,
+                 layer_cache: dict | None = None):
         self.spec = spec
+        #: Katman önbelleği **dışarıdan** verilebilir: yazı düzenlemesinde yeni
+        #: ``TextOverlay`` eski katmanları devralır, yalnızca **değişen** satır
+        #: yeniden rasterize edilir (kullanıcı isteği). Anahtar satır içeriğidir.
+        self._base_layers: dict = layer_cache if layer_cache is not None else {}
         self.width = int(width)          # çizim tuvali (önizlemede küçük)
         self.height = int(height)
         # Glifler kanonik (1080×1920) boyutta çizilir, sonra oransal ölçeklenir.
@@ -547,6 +552,40 @@ class TextOverlay:
 
         # Başlık/alt başlık statik: bir kez tamamen çizilir, sadece alfa animasyonu uygulanır.
         self._static = [i for i, ln in enumerate(lay.lines) if ln.kind != "body"]
+
+    def prepare_changed(self, previous: tuple | None = None, *,
+                        t_ratio: float | None = None) -> int:
+        """Değişen satırların glif katmanını hazırlar (tembel kalanlar sonra).
+
+        Kullanıcı isteği: "sadece değişen bloğu yeniden çiz". Başlık değiştiyse
+        yalnız başlık (ve süsleme) hemen rasterize edilir; gövde satırları
+        görünür oldukları karede üretilir. ``t_ratio`` verilirse yalnız o anda
+        **görünür** satırlar hazırlanır. Dönüş: hazırlanan satır sayısı.
+        """
+        _ = previous          # geriye dönük uyumluluk: içerik anahtarı yeterli
+        prepared = 0
+        for idx, line in enumerate(self.layout.lines):
+            if not line.text:
+                continue                      # boş satır: ucuz katman, atla
+            if not self._line_pending(line, t_ratio):
+                continue                      # bu anda görünmüyor → sonra
+            if self._layer_key(line) in self._base_layers:
+                continue                      # içerik aynı → hazır katman var
+            self._base_layer(idx, line)
+            prepared += 1
+        return prepared
+
+    def _line_pending(self, line: TextLine, t_ratio: float | None) -> bool:
+        """Satır şu anda *veya geçmişte* görünür oldu mu?
+
+        Tembel üretim sözleşmesi: bir satır bir kez göründüyse katmanı sonsuza
+        kadar önbellekte kalır (içerik değişmediği sürece), bu yüzden yalnızca
+        "henüz hiç görünmemiş" satırları hazırlamak yeterlidir.
+        """
+        if t_ratio is None or not self.layout.duration:
+            return True
+        t = max(0.0, min(1.0, float(t_ratio))) * self.layout.duration
+        return line.reveal_start <= t + 1e-6
 
     # -- yardımcılar ---------------------------------------------------------
     @property
@@ -656,6 +695,17 @@ class TextOverlay:
                                     ).astype(np.uint8)
         return alpha, shadow
 
+    def _layer_key(self, line: TextLine) -> tuple:
+        """Katman önbelleği anahtarı: satır **içeriği** + çizim parametreleri.
+
+        İndeks değil içerik kullanılır; böylece metin düzenlenince değişmeyen
+        satırlar aynı anahtarı korur ve yeniden rasterize edilmez.
+        """
+        return (line.text, line.kind, int(line.font_size), line.weight,
+                int(line.y_top), int(line.x_anchor), line.anchor,
+                int(line.line_height), round(float(self._glyph_scale), 4),
+                bool(self.spec.shadow), tuple(self.layout.color))
+
     def _line_metrics(self, line: TextLine) -> tuple[int, int, int, int, int]:
         """(x0, x1, genişlik, metin uzunluğu) — satır başına bir kez hesaplanır.
 
@@ -738,11 +788,19 @@ class TextOverlay:
         Kare başına maliyet: yalnızca ``full_alpha * maske`` çarpımı (ve gerekirse
         renk ön çarpımı). Böylece yazı akışı animasyonu kare bütçesine sığar.
         """
-        layers = getattr(self, "_base_layers", None)
-        if layers is None:
-            layers = self._base_layers = {}
-        layer = layers.get(idx)
+        layers = self._base_layers
+        key = self._layer_key(line)
+        layer = layers.get(key)
         if layer is not None:
+            return layer
+        if not line.text:
+            # Boş satır: rasterize etmeye değmez, boş katman döner (hızlı yol)
+            layer = _LineLayer()
+            layer.full_alpha = np.zeros((1, 1), np.uint8)
+            layer.shadow = np.zeros((1, 1), np.uint8)
+            layer.color = np.array(self.layout.color, dtype=np.uint16)
+            layer.shadow_color = np.array((6, 5, 4), dtype=np.uint16)
+            layers[key] = layer
             return layer
         if self._glyph_scale < 0.999:
             # Kanonik ölçekte çizilmiş maske + kanonik kutunun ölçeklenmiş hâli
@@ -767,7 +825,7 @@ class TextOverlay:
         # Opaklık uygulanmamış hâli de sakla: çoğu karede maske tamamen açıktır.
         layer.alpha, layer.premul = self._combine(layer.full_alpha, layer.shadow,
                                                   layer.color, layer.shadow_color)
-        layers[idx] = layer
+        layers[key] = layer
         return layer
 
     @staticmethod

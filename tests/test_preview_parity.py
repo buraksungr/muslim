@@ -164,3 +164,69 @@ def test_preview_text_matches_render_pixels():
     # Panel/scrim zeminin üstüne aynı yere oturmalı
     diff = np.abs(small.astype(int) - big.astype(int)).mean()
     assert diff < 12.0, f"panel/scrim farkı {diff:.2f}"
+
+
+# --------------------------------------------------------------------------- #
+# Yazı düzenleme gecikmesi: < 100 ms (kullanıcı isteği)
+# --------------------------------------------------------------------------- #
+def _edit_scene() -> tuple[object, object]:
+    from muslim_studio.core.preview_scene import PreviewScene
+
+    spec = default_project().items[0]
+    scene = PreviewScene()
+    scene.update(spec)
+    scene.frame(0.78)          # ısınma
+    return spec, scene
+
+
+def test_text_edit_latency_under_100ms():
+    """Başlık düzenlemesi önizlemede 100 ms altında görünmeli."""
+    import time
+
+    spec, scene = _edit_scene()
+    samples = []
+    for i in range(8):
+        spec.text.title = f"Başlık {i}"
+        started = time.perf_counter()
+        scene.update(spec)
+        scene.frame(0.78)
+        samples.append((time.perf_counter() - started) * 1000.0)
+    samples.sort()
+    median = samples[len(samples) // 2]
+    assert median < 100.0, f"ortanca gecikme {median:.1f} ms"
+    assert samples[-1] < 150.0, f"en kötü {samples[-1]:.1f} ms"
+
+
+def test_only_changed_lines_are_rasterised():
+    """Yalnızca **değişen** satır yeniden çizilir (katman önbelleği devralınır)."""
+    from muslim_studio.core.models import default_project as factory
+    from muslim_studio.core.text import TextOverlay
+
+    spec = factory().items[0].text
+    first = TextOverlay(spec, 540, 960, 17.0)
+    for idx, line in enumerate(first.layout.lines):
+        first._base_layer(idx, line)
+    cache = first._base_layers
+    assert len(cache) >= 5
+
+    spec.title = "Tamamen yeni başlık"
+    second = TextOverlay(spec, 540, 960, 17.0, layer_cache=cache)
+    prepared = second.prepare_changed((spec.title, spec.body), t_ratio=0.78)
+    # Gövde satırları aynı içerikte → yeni rasterize edilmemeli
+    assert prepared <= 2, f"{prepared} satır yeniden çizildi"
+    assert len(second._base_layers) >= 5
+
+
+def test_body_edit_latency():
+    """Gövde düzenlemesi de 100 ms altında."""
+    import time
+
+    spec, scene = _edit_scene()
+    samples = []
+    for i in range(6):
+        spec.text.body = f"Yeni gövde metni {i}. Kısa bir deneme cümlesi daha."
+        started = time.perf_counter()
+        scene.update(spec)
+        scene.frame(0.78)
+        samples.append((time.perf_counter() - started) * 1000.0)
+    assert max(samples) < 150.0, f"en kötü {max(samples):.1f} ms"

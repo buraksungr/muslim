@@ -180,6 +180,9 @@ class PreviewScene:
         self._bg_key: str | None = None
         self._text_key: str | None = None
         self._frame_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        #: Son istenen zaman oranı — yazı düzenlemesinde yalnız görünür satırlar
+        #: hazırlanır (tembel glif üretimi).
+        self.last_ratio: float = 0.78
         self.stats = SceneStats()
 
     # ------------------------------------------------------------------ API
@@ -233,8 +236,15 @@ class PreviewScene:
             scene = self._scene
             scene.spec = spec
             scene.duration = float(spec.duration)
+            previous_text = getattr(scene.spec.text, "title", None), \
+                getattr(scene.spec.text, "body", None)
+            inherited = getattr(scene.overlay, "_base_layers", None)
             scene.overlay = TextOverlay(spec.text, scene.width, scene.height,
-                                        scene.duration)
+                                        scene.duration, layer_cache=inherited)
+            # Yalnızca **değişen** satırların glifleri hemen hazırlanır; kalan
+            # satırlar ilk gösterildiklerinde (kare içinde) üretilir. Yazı
+            # düzenlemesinde böylece 11 satırın tamamı yeniden rasterize edilmez.
+            scene.overlay.prepare_changed(previous_text, t_ratio=self.last_ratio)
             self._text_key = new_text
             self.stats.rebuilds_text += 1
         self.stats.last_build_ms = (time.perf_counter() - started) * 1000.0
@@ -248,6 +258,7 @@ class PreviewScene:
         if self._scene is None:
             return None
         ratio = max(0.0, min(1.0, float(t_ratio)))
+        self.last_ratio = ratio
         key = (round(ratio, 5), int(frame_index) if _grain_active(self.spec) else 0)
         if cache:
             hit = self._frame_cache.get(key)

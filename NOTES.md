@@ -91,3 +91,17 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - `_line_bbox(bounds=...)`: önizlemede kırpma kanonik 1080×1920 sınırlarıyla.
 - Test `tests/test_preview_parity.py` (18 test): satır kırma/font/konum
   oransallığı, glif IoU > 0,97 (ölçülen **1.0000**), birleşik maske, panel.
+
+## Adım 2 (bu tur): yazı değişikliği gecikmesi < 100 ms
+Ölçülen (540×960, ısınmış sahne, `update` + `frame`):
+- Önce: **161–232 ms** → Sonra: **ortanca 41 ms**, p95 43 ms (başlık),
+  gövde 24 ms. (Render yolu etkilenmedi.)
+Yöntem:
+- **Katman önbelleği devralınır**: yeni `TextOverlay` eski `_base_layers`'ı alır;
+  anahtar satır **içeriği** (`_layer_key`), indeks değil → değişmeyen satır
+  yeniden rasterize edilmez (11 satır → 1 satır).
+- `prepare_changed(previous, t_ratio=)`: yalnızca henüz görünmemiş / içeriği
+  değişmiş satırları hazırlar; diğerleri ilk göründükleri karede üretilir.
+- Boş satır katmanı rasterize etmeden ucuz yoldan döner.
+- Testler: `test_text_edit_latency_under_100ms`, `test_body_edit_latency`,
+  `test_only_changed_lines_are_rasterised`.
