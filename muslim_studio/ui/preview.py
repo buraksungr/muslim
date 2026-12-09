@@ -62,6 +62,7 @@ class VideoPreview(QWidget):
         self.blocks = None                 # BlocksController | None
         self.editable = True               # blok düzenleme açık mı
         self._handle_size = 9.0            # tutamaç yarıçapı (ekran px)
+        self._press_rect = None            # basış anındaki blok dikdörtgeni
         self.setFocusPolicy(Qt.StrongFocus)
         self.setToolTip("Yazı bloğuna tıklayıp sürükleyin · köşe tutamaçlarıyla "
                         "boyutlandırın · ok tuşları 1 px (Shift 10 px) · "
@@ -177,6 +178,8 @@ class VideoPreview(QWidget):
     def press_at(self, pos: QPointF) -> str | None:
         if self.blocks is None:
             return None
+        block = self.blocks.selected_block
+        self._press_rect = tuple(block.rect) if block is not None else None
         vp = self.viewport()
         px, py = vp.to_project(pos.x(), pos.y())
         kind = self.blocks.press(px, py, viewport=vp)
@@ -201,10 +204,12 @@ class VideoPreview(QWidget):
             return False
         changed = self.blocks.release()
         self._sync_guides()
-        if changed:
-            block = self.blocks.selected_block
-            if block is not None:
-                self.block_changed.emit(block.kind, tuple(block.rect))
+        block = self.blocks.selected_block
+        rect = tuple(block.rect) if block is not None else None
+        # Yalnızca **gerçekten** değiştiyse sinyal ver (boş tıklama gürültü yapmasın)
+        moved = bool(changed and rect is not None and rect != self._press_rect)
+        if moved:
+            self.block_changed.emit(block.kind, rect)
             self.drag_finished.emit()
         self.update()
         return changed
