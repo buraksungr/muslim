@@ -46,12 +46,16 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
       SONUÇ: yazı değişimi 15 ms (arka plan 700 ms kurulmuyor), kare 9,4 ms
       (bütçe 20 ms), önizleme=render birebir (aynı çözünürlükte 0 piksel fark)
 - [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
+      — 17 test geçiyor; BUFFER_AHEAD_S=1.5, TARGET_FPS=24, kare atlama 0.18 sn
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
 - [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
-- [x] 6. `core/audio_monitor.py` + `ui/audio_panel.py` — 3 dinleme oynatıcısı,
-      yerel yankı/ducking, winsound yedeği
-- [ ] 7. Testler: `test_text_blocks.py`, `test_preview_cache.py`,
-      `test_preview_performance.py`, `test_audio_monitor.py`
+- [x] 6. `core/audio_monitor.py` — 3 dinleme (anlatım/müzik/karışım), yerel
+      yankı/ducking — 21 test geçiyor; yankı değişimi 70-115 ms, Gemini çağrısı
+      **yok** (testle doğrulandı), dinleme karışımı = render (< 0,02 fark)
+- [ ] 6b. `ui/audio_panel.py` — 3 oynatıcı düğmesi + `winsound` yedeği (Qt)
+- [ ] 7. Testler — yazıldı: `test_text_blocks.py` (30),
+      `test_preview_scene.py` (23), `test_preview_clock.py` (17),
+      `test_audio_monitor.py` (21). Toplam süit: **307 geçti**.
 - [ ] 8. CI: pyflakes adımı (F821/F811 → build kırılır)
 - [ ] 9. Sürüm v1.3.0, README + release notları, PR, tag, Actions yeşil
 
