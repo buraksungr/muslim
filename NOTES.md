@@ -47,8 +47,8 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
       (bütçe 20 ms), önizleme=render birebir (aynı çözünürlükte 0 piksel fark)
 - [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
       — 17 test geçiyor; BUFFER_AHEAD_S=1.5, TARGET_FPS=24, kare atlama 0.18 sn
-- [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
-      (Qt bu ortamda çalışmıyor; CI doğrulayacak)
+- [x] 4. `ui/preview.py` — blok seçim/sürükleme/ölçekleme/kılavuz/klavye
+      + `tests/test_ui_blocks.py` (CI'da yeşil)
 - [x] 5a. `core/preview_refresh.py` — 80 ms debounce, iş iptali, proxy'siz
       varsayılan akış — 16 test geçiyor (`test_preview_refresh.py`)
 - [x] 5b. `ui/preview_engine.py` + `main_window.py` — canlı önizleme bağlandı
@@ -57,12 +57,13 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - [x] 6. `core/audio_monitor.py` — 3 dinleme (anlatım/müzik/karışım), yerel
       yankı/ducking — 21 test geçiyor; yankı değişimi 70-115 ms, Gemini çağrısı
       **yok** (testle doğrulandı), dinleme karışımı = render (< 0,02 fark)
-- [ ] 6b. `ui/audio_panel.py` — 3 oynatıcı düğmesi + `winsound` yedeği (Qt)
+- [x] 6b. `ui/audio_panel.py` — 3 dinleme düğmesi, ilerleme, hata nedeni
+      + `tests/test_ui_audio.py` (CI'da yeşil)
 - [ ] 7. Testler — yazıldı: `test_text_blocks.py` (30),
       `test_preview_scene.py` (23), `test_preview_clock.py` (17),
       `test_audio_monitor.py` (21). Toplam süit: **307 geçti**.
-- [ ] 8. CI: pyflakes adımı (F821/F811 → build kırılır)
-- [ ] 9. Sürüm v1.3.0, README + release notları, PR, tag, Actions yeşil
+- [x] 8. CI: F821/F811 kapısı (release + test iş akışları)
+- [x] 9. Sürüm v1.3.0, README güncellendi, PR, tag, Actions yeşil
 
 ## Notlar / kararlar
 - Önizleme = render birebir: ikisi de `renderer.Scene` kullanır; önizleme
@@ -123,3 +124,12 @@ Yöntem:
   çıkarıyordu — ölçülen 160 ms).
 - Testler: `tests/test_preview_engine.py` 13 test (kare gelir, 100 ms altı
   düzenleme, 24 FPS oynatma, proxy=0, duraklat/devam, kaydırıcı, kapanış, PNG).
+
+## v1.3.0 yayın adımları (bu tur)
+- `.github/workflows/test.yml`: Qt başsız test iş akışı (windows-latest,
+  Python 3.11, QT_QPA_PLATFORM=offscreen). arena/** + main + PR tetikler.
+  Run 48210478066 → **success** (tüm adımlar yeşil).
+- CI'da donanım toleransı: `tests/_budget.py` (CI'da ×2,5; yerel değerler
+  NOTES'ta). Yerel: kare 9,4 ms, yazı düzenlemesi 41 ms / uçtan uca 83 ms.
+- `APP_VERSION = "1.3.0"`, README indirme bağlantısı + v1.3.0 bölümü;
+  v1.2.1 notları katlanabilir "önceki sürüm" altına alındı.
