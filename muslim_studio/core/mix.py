@@ -57,9 +57,29 @@ def prepare_narration(wav_path: str | Path, sample_rate: int, *, echo_amount: fl
     audio, rate = read_wav_mono(wav_path)
     if rate != sample_rate:
         audio = _resample(audio, rate, sample_rate)
-    wet = apply_echo(audio, sample_rate, amount=echo_amount, rt60=ROOM_RT60)
+    return prepare_narration_from_array(audio, sample_rate, echo_amount=echo_amount,
+                                        total_seconds=total_seconds, lead_in=lead_in,
+                                        fade_out=fade_out)
+
+
+def prepare_narration_from_array(audio: np.ndarray, sample_rate: int, *,
+                                 echo_amount: float = 0.35,
+                                 total_seconds: float = 0.0, lead_in: float = 1.5,
+                                 fade_out: float = 1.2) -> np.ndarray:
+    """``prepare_narration`` ile **aynı** DSP, ama hazır dizi üzerinde.
+
+    Ses dinleme (``core.audio_monitor``) bunu kullanır: yankı kaydırıcısı
+    değişince Gemini'ye gitmeden, yerelde aynı sonucu üretir.
+    """
+    mono = np.asarray(audio, dtype=np.float32)
+    if mono.ndim > 1:
+        mono = mono.mean(axis=1)
+    wet = apply_echo(mono, sample_rate, amount=float(echo_amount), rt60=ROOM_RT60)
     wet = apply_echo_tail(wet, sample_rate, fade_out=fade_out)
-    return place_narration(wet, sample_rate, lead_in=lead_in, total_seconds=total_seconds)
+    if total_seconds <= 0:
+        return wet
+    return place_narration(wet, sample_rate, lead_in=float(lead_in),
+                           total_seconds=float(total_seconds))
 
 
 def _resample(data: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -204,6 +224,46 @@ def build_mix(output: str | Path, *, total_seconds: float,
                      has_narration=narration is not None,
                      has_music=music is not None,
                      narration_duration=narration_duration, warnings=warnings)
+
+
+def mix_arrays(narration: np.ndarray | None, music: np.ndarray | None, *,
+               total_seconds: float, sample_rate: int = SAMPLE_RATE,
+               echo: float = 0.35, lead_in: float = 1.5, music_gain: float = 1.0,
+               duck_db: float = -7.0, peak_ceiling_db: float = MIX_PEAK_CEILING_DBFS
+               ) -> np.ndarray:
+    """Anlatım + müzik karışımı — ``build_mix`` ile **birebir aynı** adımlar.
+
+    ``build_mix`` bu çekirdeği kullanır; ses dinleme (``audio_monitor``) de aynı
+    çekirdeği çağırır. Böylece "Karışımı dinle" ne duyuyorsa render da onu yazar.
+    """
+    total = max(0.2, float(total_seconds))
+    target = int(round(total * sample_rate))
+    wet: np.ndarray | None = None
+    if narration is not None:
+        wet = prepare_narration_from_array(narration, sample_rate,
+                                           echo_amount=echo, total_seconds=total,
+                                           lead_in=lead_in)
+    prepared: np.ndarray | None = None
+    if music is not None:
+        prepared = prepare_music_array(music, total, sample_rate)
+        if music_gain != 1.0:
+            prepared = (prepared * float(music_gain)).astype(np.float32)
+    if prepared is not None and wet is not None:
+        curve = duck_curve(wet, sample_rate, target, duck_db=duck_db)
+        prepared = apply_ducking(prepared, curve)
+    if prepared is not None and wet is not None:
+        mix = prepared + wet[:, None] if prepared.ndim == 2 else prepared + wet
+    elif prepared is not None:
+        mix = prepared.copy()
+    elif wet is not None:
+        mix = np.repeat(wet[:, None], 2, axis=1)
+    else:
+        mix = np.zeros((target, 2), np.float32)
+    if mix.ndim == 1:
+        mix = np.stack([mix, mix], axis=1)
+    if mix.shape[0] < target:
+        mix = np.pad(mix, ((0, target - mix.shape[0]), (0, 0)))
+    return _limit_peak(mix[:target], ceiling_db=peak_ceiling_db)
 
 
 # --------------------------------------------------------------------------- #

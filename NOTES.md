@@ -48,7 +48,7 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
 - [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
-- [ ] 6. `core/audio_monitor.py` + `ui/audio_panel.py` — 3 dinleme oynatıcısı,
+- [x] 6. `core/audio_monitor.py` + `ui/audio_panel.py` — 3 dinleme oynatıcısı,
       yerel yankı/ducking, winsound yedeği
 - [ ] 7. Testler: `test_text_blocks.py`, `test_preview_cache.py`,
       `test_preview_performance.py`, `test_audio_monitor.py`
