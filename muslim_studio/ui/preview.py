@@ -214,8 +214,8 @@ class VideoPreview(QWidget):
         if self.blocks is None:
             self._guides = (False, False)
             return
-        vertical = any(g.orientation == "v" for g in self.blocks.guides)
-        horizontal = any(g.orientation == "h" for g in self.blocks.guides)
+        vertical = any(g.axis == "v" for g in self.blocks.guides)
+        horizontal = any(g.axis == "h" for g in self.blocks.guides)
         self._guides = (vertical, horizontal)
 
     def nudge_selected(self, dx: float, dy: float, shift: bool = False) -> bool:
@@ -375,11 +375,11 @@ class VideoPreview(QWidget):
             rect = self.screen_rect_of(kind) if kind else None
             if rect is not None:
                 for guide in self.blocks.guides:
-                    if guide.orientation == "v":
-                        x = vr.x() + guide.position * vr.width()
+                    if guide.axis == "v":
+                        x = vr.x() + guide.pos * vr.width()
                         painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
                     else:
-                        y = vr.y() + guide.position * vr.height()
+                        y = vr.y() + guide.pos * vr.height()
                         painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
 
     def _paint_guides(self, painter: QPainter, vr: QRectF, panel: QRectF) -> None:

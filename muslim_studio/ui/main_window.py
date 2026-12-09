@@ -105,15 +105,137 @@ class MainWindow(FramelessWindow):
         self.preview_engine.status.connect(self._set_status)
         self.preview_engine.playing_changed.connect(self._on_engine_playing)
 
+        self._setup_audition()
         self._open_existing_or_new()
         self.sidebar.select("content")
         self._set_status("Hazır.")
         QTimer.singleShot(150, self._bootstrap_preview)
 
+    # ------------------------------------------------------- ses dinleme
+    def _setup_audition(self) -> None:
+        """Ses dinleme motorunu panellere bağla (yerel, Gemini YOK)."""
+        from ..core.audio_monitor import AudioMonitor
+        from ..config import app_home
+
+        try:
+            self.audition_monitor = AudioMonitor(app_home() / "cache")
+        except OSError as exc:
+            self.audition_monitor = None
+            self._log(f"Ses dinleme önbelleği açılamadı: {exc}")
+        for panel in (self.narration_panel, self.music_panel):
+            if self.audition_monitor is not None:
+                panel.set_audition_monitor(self.audition_monitor)
+            panel.audition.error.connect(self._on_audition_error)
+
+    def _on_audition_error(self, title: str, detail: str) -> None:
+        self._set_status(f"{title}.")
+        _error_box(self, title, detail.splitlines()[0] if detail else title, detail)
+
+    def _sync_audition_sources(self) -> None:
+        """Dinleme panellerine **güncel** kaynakları ver (üretmez, sadece bağlar).
+
+        Yankı kaydırıcısı değişince yalnızca parametre güncellenir; ses bir
+        sonraki "dinle" isteğinde **yerelde** üretilir → Gemini kotası korunur.
+        """
+        spec = self.spec
+        narration_path = spec.narration.path or ""
+        music_path = spec.music.path or ""
+        total = float(spec.duration or 0.0)
+        echo = float(getattr(spec.audio, "narration_echo", 0.35))
+        duck = float(getattr(spec.audio, "duck_db", -7.0))
+        self.narration_panel.audition_source(wav_path=narration_path,
+                                             music_path=music_path,
+                                             total_seconds=total, echo=echo,
+                                             duck_db=duck)
+        self.music_panel.audition_source(music_path=music_path,
+                                         narration_wav=narration_path,
+                                         total_seconds=total, echo=echo,
+                                         duck_db=duck)
+        self._refresh_narration_badge()
+
+    def _refresh_narration_badge(self) -> None:
+        """'Ses güncel değil' rozeti — metin değişti, üretim YOK (kota korunur)."""
+        from ..core.audio_monitor import NarrationState
+        from ..services.narration_model import narration_text
+
+        spec = self.spec
+        state = NarrationState(text=getattr(spec.narration, "text", "") or narration_text(spec),
+                               voice=getattr(spec.narration, "voice", "") or "",
+                               style=getattr(spec.narration, "style", "") or "",
+                               wav_path=spec.narration.path or "")
+        current_text = narration_text(spec)
+        badge = state.stale_badge(text=current_text,
+                                  voice=state.voice or "Fola", style=state.style)
+        self.narration_panel.set_echo_badge(badge)
+
+    # --------------------------------------------------- tuvalde blok düzenleme
+    def _sync_blocks(self) -> None:
+        """Tuval bloklarını güncel düzenden kur (1080×1920 koordinatlarıyla)."""
+        from ..core.text import build_layout
+        from ..core.text_blocks import BlocksController, blocks_from_layout
+
+        try:
+            layout = build_layout(self.spec.text, 1080, 1920, float(self.spec.duration))
+            blocks = blocks_from_layout(layout)
+        except Exception:                        # noqa: BLE001 - düzen kurulamazsa çizme
+            self.preview.set_blocks(None)
+            return
+        if not blocks:
+            self.preview.set_blocks(None)
+            return
+        controller = getattr(self.preview, "blocks", None)
+        if controller is None:
+            controller = BlocksController(blocks)
+            self.preview.set_blocks(controller)
+        else:
+            controller.set_blocks(blocks)
+
+    def _on_block_selected(self, kind: str) -> None:
+        labels = {"title": "Başlık", "subtitle": "Alt başlık", "body": "Metin"}
+        if kind:
+            self._set_status(f"{labels.get(kind, kind)} seçildi — sürükleyin, ok "
+                             "tuşları 1 px (Shift 10 px), çift tık düzenle.")
+        else:
+            self._set_status("Seçim kaldırıldı.")
+
+    def _on_block_changed(self, kind: str, rect) -> None:
+        """Blok taşındı/ölçeklendi: ofseti projeye yaz (render ile aynı)."""
+        if len(rect) != 4 or not kind:
+            return
+        x, y, w, h = (float(v) for v in rect)
+        center_x = (x + w / 2) / 1080.0
+        center_y = (y + h / 2) / 1920.0
+        if kind == "title":
+            self.spec.text.offset_x = max(0.0, min(1.0, center_x))
+            self.spec.text.offset_y = max(0.0, min(1.0, center_y))
+        self.preview.set_panel((x / 1080.0, y / 1920.0, w / 1080.0, h / 1920.0))
+        self.dirty = True
+        self._refresh_header()
+        self._sync_panels_from_block(kind, rect)
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
+
+    def _sync_panels_from_block(self, kind: str, rect) -> None:
+        """Kenar çubuğundaki metin alanlarını blok değişikliğiyle eşitle."""
+        x, y, w, h = (float(v) for v in rect)
+        panel = self.content_panel
+        for name, value in (("block_x_spin", x), ("block_y_spin", y),
+                            ("block_w_spin", w), ("block_h_spin", h)):
+            spin = getattr(panel, name, None)
+            if spin is not None and not spin.hasFocus():
+                self._loading = True
+                try:
+                    spin.setValue(value)
+                finally:
+                    self._loading = False
+        self._autosave_timer.start()
+
     # ---------------------------------------------------- anlık önizleme
     def _bootstrap_preview(self) -> None:
         """İlk kare: **anlık** önizleme (proxy video yok)."""
         self.preview_engine.set_quality(self.settings.get("preview_quality", "fast"))
+        self._sync_blocks()
+        self._sync_audition_sources()
         self.preview_engine.set_spec(self.spec, ratio=self.ratio_slider.value() / 100.0)
 
     def _on_engine_frame(self, frame) -> None:
@@ -195,6 +317,8 @@ class MainWindow(FramelessWindow):
         self.center_tabs = QTabWidget()
         self.center_tabs.setDocumentMode(True)
         self.preview = VideoPreview()
+        self.preview.block_selected.connect(self._on_block_selected)
+        self.preview.block_changed.connect(self._on_block_changed)
         self.center_tabs.addTab(self.preview, "Kare")
         self.video_player = VideoPreviewPlayer()
         self.center_tabs.addTab(self.video_player, "Video")
@@ -465,6 +589,9 @@ class MainWindow(FramelessWindow):
         self._refresh_header()
         self._update_panel_geometry()
         self._autosave_timer.start()
+        # Tuval blokları + dinleme kaynakları güncel düzenden
+        self._sync_blocks()
+        self._sync_audition_sources()
         # Anlık önizleme: 80 ms debounce + iptal (tam video render YOK)
         self.preview_engine.set_spec(self.spec,
                                      ratio=self.ratio_slider.value() / 100.0)

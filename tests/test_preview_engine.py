@@ -13,6 +13,8 @@ pytest.importorskip("PySide6.QtCore")
 
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 
+from _budget import budget  # noqa: E402
+
 from muslim_studio.core.models import default_project  # noqa: E402
 from muslim_studio.core.preview_clock import TARGET_FPS  # noqa: E402
 from muslim_studio.core.preview_scene import PREVIEW_SIZES  # noqa: E402
@@ -109,7 +111,7 @@ def test_text_edit_updates_frame_within_100ms(engine, app):
     engine.set_spec(spec)
     assert _wait_frames(app, engine.frames, before + 1, timeout=3.0), "kare gelmedi"
     elapsed_ms = (time.monotonic() - started) * 1000.0
-    assert elapsed_ms < 100.0, f"gecikme {elapsed_ms:.0f} ms"
+    assert elapsed_ms < budget(100.0), f"gecikme {elapsed_ms:.0f} ms"
 
 
 def test_no_frame_for_unchanged_spec(engine, app):

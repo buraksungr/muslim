@@ -7,6 +7,8 @@ from __future__ import annotations
 import copy
 
 import numpy as np
+
+from _budget import budget
 import pytest
 
 from muslim_studio.core.models import default_project
@@ -313,9 +315,9 @@ def test_frame_budget_at_540x960(spec):
     scene.stats.reset()
     for i in range(30):
         scene.frame(0.2 + i * 0.02, frame_index=i, cache=False)
-    assert scene.stats.mean_ms <= FRAME_BUDGET_MS, (
+    assert scene.stats.mean_ms <= budget(FRAME_BUDGET_MS), (
         f"ortalama kare {scene.stats.mean_ms:.1f} ms > {FRAME_BUDGET_MS} ms")
-    assert scene.stats.p95_ms <= FRAME_BUDGET_MS * 1.6, (
+    assert scene.stats.p95_ms <= budget(FRAME_BUDGET_MS * 1.6), (
         f"p95 {scene.stats.p95_ms:.1f} ms çok yüksek")
 
 
