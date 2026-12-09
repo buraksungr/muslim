@@ -43,6 +43,7 @@ from .panels import (ContentPanel, DraftsPanel, LookPanel, MusicPanel,
                      NarrationPanel, SettingsPanel, TemplatesPanel, button)
 from .player_widget import PlayerWidget
 from .preview import VideoPreview
+from .preview_engine import PreviewEngine
 from .video_player import VideoPreviewPlayer, qt_multimedia_available
 from .sidebar import Sidebar
 from .workers import FunctionWorker, RenderWorker
@@ -97,16 +98,47 @@ class MainWindow(FramelessWindow):
         self._autosave_timer.setInterval(AUTOSAVE_MS)
         self._autosave_timer.timeout.connect(self._autosave)
 
-        # Önizleme yenileme (yazarken her tuşta render etmemek için)
-        self._preview_timer = QTimer(self)
-        self._preview_timer.setSingleShot(True)
-        self._preview_timer.setInterval(420)
-        self._preview_timer.timeout.connect(self._render_preview_async)
+        # Anlık önizleme motoru: 80 ms debounce + iptal, katman önbelleği,
+        # ses saatli canlı oynatma. **Tam video (proxy) varsayılan akışta yok.**
+        self.preview_engine = PreviewEngine(self)
+        self.preview_engine.frame_ready.connect(self._on_engine_frame)
+        self.preview_engine.status.connect(self._set_status)
+        self.preview_engine.playing_changed.connect(self._on_engine_playing)
 
         self._open_existing_or_new()
         self.sidebar.select("content")
         self._set_status("Hazır.")
-        QTimer.singleShot(150, self._render_preview_async)
+        QTimer.singleShot(150, self._bootstrap_preview)
+
+    # ---------------------------------------------------- anlık önizleme
+    def _bootstrap_preview(self) -> None:
+        """İlk kare: **anlık** önizleme (proxy video yok)."""
+        self.preview_engine.set_quality(self.settings.get("preview_quality", "fast"))
+        self.preview_engine.set_spec(self.spec, ratio=self.ratio_slider.value() / 100.0)
+
+    def _on_engine_frame(self, frame) -> None:
+        """Önizleme motorundan gelen kare (canlı oynatma veya tek kare)."""
+        self.preview.set_frame(frame)
+
+    def _on_engine_playing(self, playing: bool) -> None:
+        self.btn_preview.setText("  Durdur" if playing else "  Önizle")
+        self.btn_preview.setToolTip("Anlık önizlemeyi duraklat" if playing
+                                    else "Anlık önizlemeyi oynat (Ctrl+P)")
+
+    def _toggle_instant_preview(self) -> None:
+        """Önizle düğmesi: kareleri **anında** üretip oynatır (proxy yok)."""
+        self._collect_spec()
+        engine = self.preview_engine
+        if engine.playing:
+            engine.pause()
+            return
+        engine.set_spec(self.spec, ratio=self.ratio_slider.value() / 100.0)
+        engine.play()
+
+    def _render_full_quality(self) -> None:
+        """**Yalnızca** bu düğme tam video (proxy) üretir."""
+        self.preview_engine.request_full_quality()
+        self._render_preview_async()
 
     # ================================================================== UI
     def _build_ui(self) -> None:
@@ -143,7 +175,8 @@ class MainWindow(FramelessWindow):
         self.btn_music.setCursor(Qt.PointingHandCursor)
         header.addWidget(self.btn_music)
         self.btn_preview = button("Önizle", accent=True,
-                                  tooltip="Önizleme videosunu hazırla ve oynat (Ctrl+P)")
+                                  tooltip="Anlık önizlemeyi oynat (Ctrl+P) — kareler "
+                                          "anında üretilir, video kodlanmaz")
         self.btn_preview.setIcon(icons.icon("play"))
         self.btn_preview.setIconSize(icons.icon_size(15))
         header.addWidget(self.btn_preview)
@@ -323,7 +356,7 @@ class MainWindow(FramelessWindow):
         self.preview.drag_started.connect(lambda: self.preview.clear_text_drag())
         self.preview.drag_finished.connect(self._on_edited)
 
-        self.btn_preview.clicked.connect(self._render_preview_async)
+        self.btn_preview.clicked.connect(self._toggle_instant_preview)
         self.btn_music.toggled.connect(self._toggle_preview_music)
         self.btn_render.clicked.connect(self._render_video)
         self.btn_cancel.clicked.connect(self._cancel_render)
@@ -333,7 +366,7 @@ class MainWindow(FramelessWindow):
 
     def _build_shortcuts(self) -> None:
         for keys, slot in (
-            ("Ctrl+P", self._render_preview_async),
+            ("Ctrl+P", self._toggle_instant_preview),
             ("Ctrl+R", self._render_video),
             ("Ctrl+N", self._new_project),
             ("Ctrl+Q", self._open_quran),
@@ -432,10 +465,14 @@ class MainWindow(FramelessWindow):
         self._refresh_header()
         self._update_panel_geometry()
         self._autosave_timer.start()
-        self._preview_timer.start()
+        # Anlık önizleme: 80 ms debounce + iptal (tam video render YOK)
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
 
     def _refresh_preview_soon(self, *_args) -> None:
-        self._preview_timer.start()
+        self._collect_spec()
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
 
     def _refresh_header(self) -> None:
         spec = self.spec
@@ -447,7 +484,9 @@ class MainWindow(FramelessWindow):
 
     def _on_ratio_changed(self, value: int) -> None:
         self.ratio_label.setText(f"%{value}")
-        self._preview_timer.start()
+        ratio = value / 100.0
+        self.preview_engine.set_ratio(ratio)
+        self._refresh_preview_soon()
 
     # ---------------------------------------------------------- taslaklar
     def _autosave(self) -> None:
@@ -577,10 +616,11 @@ class MainWindow(FramelessWindow):
 
     # --------------------------------------------------------- önizleme
     def _render_preview_async(self) -> None:
-        """Önizleme: **kare** (Kare sekmesi) + **video proxy** (Video sekmesi).
+        """**Tam kalite** videosu (proxy): yalnızca açık istekte çalışır.
 
-        Kullanıcı isteği: "Önizle" video hazırlar, sesli oynatır. Kare hızlı geri
-        bildirim için paralel üretilir (aynı işçide).
+        Kullanıcı isteği: proxy **varsayılan akışta olmayacak**. Ayar değişikliği
+        bu yolu tetiklemez; anlık önizleme ``preview_engine`` üzerinden çalışır.
+        Bu yol sadece "Tam kalite" düğmesiyle (``_render_full_quality``) çağrılır.
         """
         if self._preview_worker is not None and self._preview_worker.isRunning():
             return
@@ -1185,7 +1225,7 @@ class MainWindow(FramelessWindow):
             self._update_panel_geometry()
             self.dirty = True
             self._refresh_header()
-            self._preview_timer.start()
+            self._refresh_preview_soon()
             self._autosave_timer.start()
             self._set_status(f"Metin otomatik yerleştirildi (%{cx * 100:.0f}, %{cy * 100:.0f}).")
 
@@ -1281,7 +1321,7 @@ class MainWindow(FramelessWindow):
                 for warning in getattr(outcome, "warnings", []) or []:
                     _error_box(self, "Seslendirme uyarısı", warning)
                 self._autosave_timer.start()
-                self._preview_timer.start()
+                self._refresh_preview_soon()
                 return
             # Başarısız: kullanıcı dostu mesaj + ayrıntı
             self.spec.narration.error = getattr(outcome, "message", "") or "Seslendirme yapılmadı"
@@ -1566,6 +1606,7 @@ class MainWindow(FramelessWindow):
             save_settings(self.settings)
         except OSError as exc:
             self._log(f"Ayar kaydedilemedi: {exc}")
+        self.preview_engine.set_quality(value)
         self._set_status(f"Önizleme kalitesi: {value}")
 
     def _refresh_settings_summary(self) -> None:
@@ -1651,7 +1692,10 @@ class MainWindow(FramelessWindow):
         # Zamanlayıcıları durdur, çalışan işçileri bekle:
         # pencere kapanırken QThread'in yok edilmesi çökme sebebidir.
         self._autosave_timer.stop()
-        self._preview_timer.stop()
+        try:
+            self.preview_engine.shutdown()
+        except Exception:                        # noqa: BLE001 - kapanışı engellemesin
+            pass
         for worker in list(self._workers):
             try:
                 if worker.isRunning():

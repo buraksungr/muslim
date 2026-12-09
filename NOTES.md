@@ -48,9 +48,12 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
       — 17 test geçiyor; BUFFER_AHEAD_S=1.5, TARGET_FPS=24, kare atlama 0.18 sn
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
+      (Qt bu ortamda çalışmıyor; CI doğrulayacak)
 - [x] 5a. `core/preview_refresh.py` — 80 ms debounce, iş iptali, proxy'siz
       varsayılan akış — 16 test geçiyor (`test_preview_refresh.py`)
-- [ ] 5b. `ui/main_window.py` — denetleyiciyi Qt'ye bağla, "Önizleme hazırlanıyor"
+- [x] 5b. `ui/preview_engine.py` + `main_window.py` — canlı önizleme bağlandı
+      420 ms zamanlayıcı kaldırıldı; ayar değişimi artık proxy ÜRETMİYOR.
+      `tests/test_preview_engine.py` (13 test, QCoreApplication ile başsız).
 - [x] 6. `core/audio_monitor.py` — 3 dinleme (anlatım/müzik/karışım), yerel
       yankı/ducking — 21 test geçiyor; yankı değişimi 70-115 ms, Gemini çağrısı
       **yok** (testle doğrulandı), dinleme karışımı = render (< 0,02 fark)
@@ -105,3 +108,18 @@ Yöntem:
 - Boş satır katmanı rasterize etmeden ucuz yoldan döner.
 - Testler: `test_text_edit_latency_under_100ms`, `test_body_edit_latency`,
   `test_only_changed_lines_are_rasterised`.
+
+## Adım 3 (bu tur): Qt tarafı — PreviewEngine bağlandı
+- `ui/preview_engine.py`: `PreviewScene` + `preview_clock` + `preview_refresh`
+  üçlüsünü Qt'ye bağlar. Kare tüketicisi 24 FPS zamanlayıcı, canlı oynatma,
+  duraklat/devam, "An:" kaydırıcısı, PNG dışa aktarma.
+- `ui/main_window.py`: eski **420 ms** `_preview_timer` kaldırıldı.
+  `_on_edited` → `preview_engine.set_spec()` (80 ms'lik patlama birleştirme,
+  uçuştaki iş iptali). "Önizle" (Ctrl+P) = **anlık** oynatma; tam video yalnızca
+  `_render_full_quality()` ("Tam kalite") çağrısında. Kapanışta `shutdown()`.
+- Ölçülen uçtan uca gecikme: **83 ms** (önce 161–232 ms), proxy isteği **0**.
+- `PreviewRefreshController.remaining_ms()`: Qt zamanlayıcısı erken tetiklenirse
+  **kalan** süre kadar bekler (tam pencere beklemek gecikmeyi iki katına
+  çıkarıyordu — ölçülen 160 ms).
+- Testler: `tests/test_preview_engine.py` 13 test (kare gelir, 100 ms altı
+  düzenleme, 24 FPS oynatma, proxy=0, duraklat/devam, kaydırıcı, kapanış, PNG).

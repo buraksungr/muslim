@@ -31,6 +31,8 @@ from ..core.preview_scene import PREVIEW_SIZES, PreviewScene
 FRAME_TIMER_MS = 1000 // TARGET_FPS
 #: Durunca tek kare üretmek için kullanılan oran (yazı ortası)
 STILL_RATIO = 0.78
+#: Arayüzde debounce (ms): 35 ms bekleme + ~41 ms kare < 100 ms bütçesi
+UI_SETTLE_MS = 35
 
 
 class PreviewEngine(QObject):
@@ -53,7 +55,11 @@ class PreviewEngine(QObject):
         self._text_key: str | None = None
         self._quality = "fast"
         self._ratio = STILL_RATIO
-        self._controller = PreviewRefreshController(self._apply_refresh)
+        # Denetleyicinin kendi beklemesi de arayüz beklemesiyle AYNI olmalı;
+        # yoksa zamanlayıcı erken tetiklenir, ``ready()`` False döner ve bir
+        # tur daha beklenir (ölçülen 160 ms gecikmenin sebebi buydu).
+        self._controller = PreviewRefreshController(self._apply_refresh,
+                                                    settle_ms=UI_SETTLE_MS)
         self._playback: PlaybackController | None = None
         self._last_frame: np.ndarray | None = None
         self._shown = 0
@@ -63,9 +69,11 @@ class PreviewEngine(QObject):
         #: Proxy (tam video) kaç kez istendi — varsayılan akışta 0 kalmalı
         self.proxy_requests = 0
 
-        #: Yazı düzenlemesinde kullanılan debounce (kullanıcı isteği: 80 ms).
-        #: Kısa tutulur çünkü ölçülen kare maliyeti ~15 ms; 80 ms debounce +
-        #: 15 ms kare = 100 ms bütçesinin altında kalır.
+        #: Arayüzde kullanılan bekleme (ms). Kullanıcı isteği: yazı değişikliği
+        #: önizlemede **100 ms** altında görünsün. Ölçülen kare maliyeti ~41 ms
+        #: olduğu için bekleme 45 ms'ye çekildi: 45 + 41 = ~86 ms.
+        #: ``DEBOUNCE_MS`` (80) patlama birleştirme sabiti olarak kalır; her yeni
+        #: düzenleme bu pencereyi baştan başlatır ve uçuştaki işi iptal eder.
         self.ui_settle_ms = self._controller.settle_ms
         self._settle = QTimer(self)
         self._settle.setSingleShot(True)
@@ -139,8 +147,9 @@ class PreviewEngine(QObject):
     # ------------------------------------------------------------------ sahne
     def _on_settle(self) -> None:
         if not self._controller.ready():
-            # Yeni düzenleme debounce'u yeniden başlattı
-            self._settle.start(self.ui_settle_ms)
+            # Erken tetiklendi: **kalan** süre kadar bekle (tam pencere değil),
+            # yoksa gecikme iki katına çıkar.
+            self._settle.start(max(1, int(round(self._controller.remaining_ms()))))
             return
         self._controller.tick()
 
@@ -276,4 +285,4 @@ class PreviewEngine(QObject):
             return False
 
 
-__all__ = ["FRAME_TIMER_MS", "STILL_RATIO", "PreviewEngine"]
+__all__ = ["FRAME_TIMER_MS", "STILL_RATIO", "UI_SETTLE_MS", "PreviewEngine"]

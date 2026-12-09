@@ -252,3 +252,23 @@ def test_no_change_makes_no_request():
     pipeline.set_spec(default_project().items[0], reason="noop")
     assert pipeline.tick() is False
     assert pipeline.controller.applied == applied_before
+
+
+# --------------------------------------------------------------------------- #
+# Erken tetiklenme: kalan süre kadar bekle (gecikme iki katına çıkmasın)
+# --------------------------------------------------------------------------- #
+def test_remaining_ms_counts_down():
+    ctl = PreviewRefreshController(lambda req, tok: None, settle_ms=80)
+    assert ctl.remaining_ms() == 0.0
+    ctl.request("x")
+    remaining = ctl.remaining_ms()
+    assert 0.0 < remaining <= 80.0
+    time.sleep(0.05)
+    assert ctl.remaining_ms() < remaining
+
+
+def test_tick_before_settle_keeps_request_pending():
+    ctl = PreviewRefreshController(lambda req, tok: None, settle_ms=60)
+    ctl.request("x")
+    assert ctl.tick() is False          # erken tetiklenme
+    assert ctl.pending() is not None, "istek kaybolmamalı"

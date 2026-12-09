@@ -117,6 +117,18 @@ class PreviewRefreshController:
             elapsed_ms = ((now or time.monotonic()) - self._pending.created_at) * 1000.0
             return elapsed_ms >= self.settle_ms
 
+    def remaining_ms(self, now: float | None = None) -> float:
+        """Bekleyen isteğin debounce'undan kalan süre (ms).
+
+        Zamanlayıcı erken tetiklenirse (Qt tekrar başlatmada tam pencere
+        beklerdi) kalan süre kadar beklenir — toplam gecikme şişmez.
+        """
+        with self._lock:
+            if self._pending is None:
+                return 0.0
+            elapsed = ((now or time.monotonic()) - self._pending.created_at) * 1000.0
+            return max(0.0, self.settle_ms - elapsed)
+
     def tick(self, now: float | None = None) -> bool:
         """Zamanlayıcıdan çağrılır: hazırsa işi uygula, uygulandıysa True."""
         with self._lock:
