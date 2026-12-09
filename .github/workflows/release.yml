@@ -73,6 +73,13 @@ jobs:
           python -m pip install -r requirements-dev.txt   # testler + PyInstaller 6.x pinli
           python -m pip list --format=columns | Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pyinstaller|pytest"
 
+      - name: Python ad denetimi (F821/F811)
+        shell: pwsh
+        run: |
+          # Tanımsız ad (F821) ve kopyala-yapıştır yeniden tanımı (F811) build'i kırar.
+          python tools/lint_names.py
+          exit $LASTEXITCODE
+
       - name: FFmpeg ikilisini indir (imageio-ffmpeg)
         shell: pwsh
         run: |
