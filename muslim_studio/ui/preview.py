@@ -35,6 +35,12 @@ class VideoPreview(QWidget):
     #: Sürükleme başladı/bitti (autosave ve önizleme tazeleme için)
     drag_started = Signal()
     drag_finished = Signal()
+    #: Blok seçimi değişti (kind veya "")
+    block_selected = Signal(str)
+    #: Bir blok taşındı/ölçeklendi: kind, (x, y, w, h) **proje** (1080×1920) px
+    block_changed = Signal(str, object)
+    #: Satır içi düzenleme bitti: kind, yeni metin
+    text_edited = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -52,8 +58,15 @@ class VideoPreview(QWidget):
         self._dragging = False
         self._guides: tuple[bool, bool] = (False, False)   # (dikey, yatay) kılavuz
         self._ready = False                # metin sürüklenebilir mi (kare var mı)
-        self.setToolTip("Yazı bloğunu sürükleyerek konumlandırın "
-                        "(merkeze yaklaşınca kılavuz belirir).")
+        # --- blok düzenleme (core.text_blocks) ---
+        self.blocks = None                 # BlocksController | None
+        self.editable = True               # blok düzenleme açık mı
+        self._handle_size = 9.0            # tutamaç yarıçapı (ekran px)
+        self._press_rect = None            # basış anındaki blok dikdörtgeni
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolTip("Yazı bloğuna tıklayıp sürükleyin · köşe tutamaçlarıyla "
+                        "boyutlandırın · ok tuşları 1 px (Shift 10 px) · "
+                        "çift tık satır içi düzenleme")
 
     # ------------------------------------------------------------------ API
     def set_frame(self, frame: np.ndarray | None) -> None:
@@ -103,6 +116,139 @@ class VideoPreview(QWidget):
         self._drag_offset = None
         self._dragging = False
         self._guides = (False, False)
+        self.update()
+
+    # ------------------------------------------------------- blok düzenleme
+    def set_blocks(self, controller) -> None:
+        """Blok denetleyicisini bağla (``core.text_blocks.BlocksController``)."""
+        self.blocks = controller
+        self._ready = controller is not None
+        self.update()
+
+    def viewport(self):
+        """Tuval ↔ proje (1080×1920) dönüşümü."""
+        from ..core.text_blocks import Viewport
+
+        vr = self.video_rect()
+        return Viewport(vr.x(), vr.y(), vr.width(), vr.height())
+
+    def selected_block(self) -> str:
+        return self.blocks.selected if self.blocks is not None else ""
+
+    def screen_rect_of(self, kind: str) -> QRectF | None:
+        """Bloğun tuval üzerindeki dikdörtgeni (çizim ve testler için)."""
+        if self.blocks is None:
+            return None
+        block = self.blocks.block(kind)
+        if block is None:
+            return None
+        vp = self.viewport()
+        x, y, w, h = vp.rect_to_screen(block.rect)
+        return QRectF(x, y, max(1.0, w), max(1.0, h))
+
+    def handle_rects(self, kind: str | None = None) -> list[QRectF]:
+        """Seçili bloğun köşe tutamaçları (ekran dikdörtgenleri)."""
+        kind = kind or self.selected_block()
+        rect = self.screen_rect_of(kind) if kind else None
+        if rect is None:
+            return []
+        size = self._handle_size
+        corners = (rect.topLeft(), rect.topRight(), rect.bottomLeft(),
+                   rect.bottomRight())
+        return [QRectF(pt.x() - size / 2, pt.y() - size / 2, size, size)
+                for pt in corners]
+
+    def _handle_at(self, pos: QPointF) -> int | None:
+        for index, rect in enumerate(self.handle_rects()):
+            if rect.adjusted(-3, -3, 3, 3).contains(pos):
+                return index
+        return None
+
+    def block_from_press(self, pos: QPointF) -> str | None:
+        """Basış: tutamaç/blok isabeti (Qt olayı olmadan da test edilebilir)."""
+        if self.blocks is None:
+            return None
+        vp = self.viewport()
+        px, py = vp.to_project(pos.x(), pos.y())
+        # Tutamaç isabeti seçili blokta önceliklidir
+        if self._handle_at(pos) is not None:
+            return self.blocks.selected
+        return self.blocks.hit(px, py, viewport=vp)
+
+    def press_at(self, pos: QPointF) -> str | None:
+        if self.blocks is None:
+            return None
+        block = self.blocks.selected_block
+        self._press_rect = tuple(block.rect) if block is not None else None
+        vp = self.viewport()
+        px, py = vp.to_project(pos.x(), pos.y())
+        kind = self.blocks.press(px, py, viewport=vp)
+        self._sync_guides()
+        self.block_selected.emit(kind or "")
+        self.update()
+        return kind
+
+    def drag_to(self, pos: QPointF) -> bool:
+        """Basılı tutup sürükleme (Qt olayı olmadan da test edilebilir)."""
+        if self.blocks is None or not self.blocks.dragging:
+            return False
+        vp = self.viewport()
+        px, py = vp.to_project(pos.x(), pos.y())
+        changed = self.blocks.move(px, py)
+        self._sync_guides()
+        self.update()
+        return changed
+
+    def release_at(self) -> bool:
+        if self.blocks is None:
+            return False
+        changed = self.blocks.release()
+        self._sync_guides()
+        block = self.blocks.selected_block
+        rect = tuple(block.rect) if block is not None else None
+        # Yalnızca **gerçekten** değiştiyse sinyal ver (boş tıklama gürültü yapmasın)
+        moved = bool(changed and rect is not None and rect != self._press_rect)
+        if moved:
+            self.block_changed.emit(block.kind, rect)
+            self.drag_finished.emit()
+        self.update()
+        return changed
+
+    def _sync_guides(self) -> None:
+        """Blok denetleyicisinin kılavuzlarını çizime aktar."""
+        if self.blocks is None:
+            self._guides = (False, False)
+            return
+        vertical = any(g.axis == "v" for g in self.blocks.guides)
+        horizontal = any(g.axis == "h" for g in self.blocks.guides)
+        self._guides = (vertical, horizontal)
+
+    def nudge_selected(self, dx: float, dy: float, shift: bool = False) -> bool:
+        if self.blocks is None:
+            return False
+        changed = self.blocks.nudge(dx, dy, shift=shift)
+        if changed:
+            block = self.blocks.selected_block
+            if block is not None:
+                self.block_changed.emit(block.kind, tuple(block.rect))
+        self.update()
+        return changed
+
+    def undo(self) -> bool:
+        changed = bool(self.blocks is not None and self.blocks.undo())
+        self.update()
+        return changed
+
+    def redo(self) -> bool:
+        changed = bool(self.blocks is not None and self.blocks.redo())
+        self.update()
+        return changed
+
+    def clear_selection(self) -> None:
+        if self.blocks is not None:
+            self.blocks.clear_selection()
+        self._guides = (False, False)
+        self.block_selected.emit("")
         self.update()
 
     # ------------------------------------------------------------- geometri
@@ -190,16 +336,56 @@ class VideoPreview(QWidget):
                              "güvenli alan")
         painter.restore()
 
-        # Yazı bloğu (sürükleme sırasında) + hizalama kılavuzları
-        panel = self._panel_rect_px()
-        if panel is not None:
-            if self._dragging:
-                painter.setPen(QPen(QColor(201, 162, 39, 210), 1.2, Qt.DashLine))
-                painter.setBrush(QColor(201, 162, 39, 22))
-                painter.drawRoundedRect(panel, 8, 8)
-            self._paint_guides(painter, vr, panel)
+        # Blok düzenleme: seçim çerçevesi, tutamaçlar, mıknatıs kılavuzları
+        if self.blocks is not None:
+            self._paint_blocks(painter, vr)
+        else:
+            # Eski davranış: panel sürükleme + hizalama kılavuzları
+            panel = self._panel_rect_px()
+            if panel is not None:
+                if self._dragging:
+                    painter.setPen(QPen(QColor(201, 162, 39, 210), 1.2, Qt.DashLine))
+                    painter.setBrush(QColor(201, 162, 39, 22))
+                    painter.drawRoundedRect(panel, 8, 8)
+                self._paint_guides(painter, vr, panel)
 
         painter.end()
+
+    # ------------------------------------------------------------ blok çizimi
+    def _paint_blocks(self, painter: QPainter, vr: QRectF) -> None:
+        """Seçili bloğun çerçevesi + 4 köşe tutamacı + mıknatıs kılavuzları."""
+        kind = self.blocks.selected
+        if kind:
+            rect = self.screen_rect_of(kind)
+            if rect is not None:
+                painter.setPen(QPen(QColor(201, 162, 39, 230), 1.4, Qt.DashLine))
+                painter.setBrush(QColor(201, 162, 39, 26))
+                painter.drawRoundedRect(rect, 6, 6)
+                # Tutamaçlar: küçük kareler (köşe ölçekleme)
+                painter.setBrush(QColor(249, 231, 178))
+                painter.setPen(QPen(QColor(120, 92, 18), 1.0))
+                for handle in self.handle_rects(kind):
+                    painter.drawRect(handle)
+        # Mıknatıs/merkez kılavuzları: ince sarı çizgi, bırakınca kaybolur
+        if any(self._guides):
+            pen = QPen(QColor(201, 162, 39, 235), 1.0, Qt.SolidLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            if self._guides[0]:
+                cx = vr.x() + vr.width() / 2.0
+                painter.drawLine(QPointF(cx, vr.y()), QPointF(cx, vr.y() + vr.height()))
+            if self._guides[1]:
+                cy = vr.y() + vr.height() / 2.0
+                painter.drawLine(QPointF(vr.x(), cy), QPointF(vr.x() + vr.width(), cy))
+            rect = self.screen_rect_of(kind) if kind else None
+            if rect is not None:
+                for guide in self.blocks.guides:
+                    if guide.axis == "v":
+                        x = vr.x() + guide.pos * vr.width()
+                        painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+                    else:
+                        y = vr.y() + guide.pos * vr.height()
+                        painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
 
     def _paint_guides(self, painter: QPainter, vr: QRectF, panel: QRectF) -> None:
         show_v, show_h = self._guides
@@ -231,6 +417,15 @@ class VideoPreview(QWidget):
         return hit.contains(pos)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and self.blocks is not None:
+            kind = self.press_at(event.position())
+            if kind is not None:
+                self.setFocus(Qt.MouseFocusReason)
+                if self.blocks.dragging:
+                    self.drag_started.emit()
+                    self.setCursor(Qt.ClosedHandCursor)
+                self.update()
+            return
         if event.button() == Qt.LeftButton and self._ready and self._hit_panel(
                 event.position()):
             panel = self._panel_rect_px()
@@ -244,6 +439,21 @@ class VideoPreview(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position()
+        if self.blocks is not None and self.blocks.dragging:
+            self.drag_to(pos)
+            self.block_changed.emit(self.blocks.selected or "",
+                                    tuple(self.blocks.selected_block.rect)
+                                    if self.blocks.selected_block else ())
+            return
+        if self.blocks is not None:
+            on_handle = self._handle_at(pos) is not None
+            over_block = self.block_from_press(pos) is not None
+            if on_handle:
+                self.setCursor(Qt.SizeFDiagCursor)
+            elif over_block:
+                self.setCursor(Qt.OpenHandCursor)
+            else:
+                self.setCursor(Qt.ArrowCursor)
         if self._dragging and self._drag_offset is not None:
             self._move_panel_to(pos - self._drag_offset)
             return
@@ -252,6 +462,10 @@ class VideoPreview(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self.blocks is not None and self.blocks.dragging:
+            self.release_at()
+            self.setCursor(Qt.ArrowCursor)
+            return
         if self._dragging:
             self._dragging = False
             self._drag_offset = None
@@ -261,6 +475,44 @@ class VideoPreview(QWidget):
             self.update()
             return
         super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        """Çift tık: bloğu satır içi düzenlemeye aç."""
+        if event.button() == Qt.LeftButton and self.blocks is not None:
+            kind = self.block_from_press(event.position())
+            if kind:
+                self.blocks.select(kind)
+                self.block_selected.emit(kind)
+                self.update()
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        """Ok tuşları (1 px, Shift ile 10 px), Esc, Ctrl+Z / Ctrl+Y."""
+        if self.blocks is None:
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        mods = event.modifiers()
+        if key == Qt.Key_Escape:
+            self.clear_selection()
+            return
+        if key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
+            dx = -1.0 if key == Qt.Key_Left else (1.0 if key == Qt.Key_Right else 0.0)
+            dy = -1.0 if key == Qt.Key_Up else (1.0 if key == Qt.Key_Down else 0.0)
+            shift = bool(mods & Qt.ShiftModifier)
+            self.nudge_selected(dx, dy, shift=shift)
+            return
+        if mods & Qt.ControlModifier and key == Qt.Key_Z:
+            if mods & Qt.ShiftModifier:
+                self.redo()
+            else:
+                self.undo()
+            return
+        if mods & Qt.ControlModifier and key == Qt.Key_Y:
+            self.redo()
+            return
+        super().keyPressEvent(event)
 
     def _move_panel_to(self, center: QPointF) -> None:
         """Paneli imlece taşır; merkez/kenar kılavuzlarına mıknatısla yapışır."""

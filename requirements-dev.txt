@@ -5,3 +5,5 @@ pytest>=7.4
 # PyInstaller 6.x'e sabitlendi: spec dosyası 6.x API'sine göre yazıldı
 # (5.x'te cipher/win_no_prefer_redirects gibi anahtarlar vardı, 7.x'te API değişebilir)
 pyinstaller>=6.3,<7.0
+# CI ad kontrolü (F821/F811) — tools/lint_names.py
+pyflakes>=3.1

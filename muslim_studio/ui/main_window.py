@@ -43,6 +43,7 @@ from .panels import (ContentPanel, DraftsPanel, LookPanel, MusicPanel,
                      NarrationPanel, SettingsPanel, TemplatesPanel, button)
 from .player_widget import PlayerWidget
 from .preview import VideoPreview
+from .preview_engine import PreviewEngine
 from .video_player import VideoPreviewPlayer, qt_multimedia_available
 from .sidebar import Sidebar
 from .workers import FunctionWorker, RenderWorker
@@ -97,16 +98,169 @@ class MainWindow(FramelessWindow):
         self._autosave_timer.setInterval(AUTOSAVE_MS)
         self._autosave_timer.timeout.connect(self._autosave)
 
-        # Önizleme yenileme (yazarken her tuşta render etmemek için)
-        self._preview_timer = QTimer(self)
-        self._preview_timer.setSingleShot(True)
-        self._preview_timer.setInterval(420)
-        self._preview_timer.timeout.connect(self._render_preview_async)
+        # Anlık önizleme motoru: 80 ms debounce + iptal, katman önbelleği,
+        # ses saatli canlı oynatma. **Tam video (proxy) varsayılan akışta yok.**
+        self.preview_engine = PreviewEngine(self)
+        self.preview_engine.frame_ready.connect(self._on_engine_frame)
+        self.preview_engine.status.connect(self._set_status)
+        self.preview_engine.playing_changed.connect(self._on_engine_playing)
 
+        self._setup_audition()
         self._open_existing_or_new()
         self.sidebar.select("content")
         self._set_status("Hazır.")
-        QTimer.singleShot(150, self._render_preview_async)
+        QTimer.singleShot(150, self._bootstrap_preview)
+
+    # ------------------------------------------------------- ses dinleme
+    def _setup_audition(self) -> None:
+        """Ses dinleme motorunu panellere bağla (yerel, Gemini YOK)."""
+        from ..core.audio_monitor import AudioMonitor
+        from ..config import app_home
+
+        try:
+            self.audition_monitor = AudioMonitor(app_home() / "cache")
+        except OSError as exc:
+            self.audition_monitor = None
+            self._log(f"Ses dinleme önbelleği açılamadı: {exc}")
+        for panel in (self.narration_panel, self.music_panel):
+            if self.audition_monitor is not None:
+                panel.set_audition_monitor(self.audition_monitor)
+            panel.audition.error.connect(self._on_audition_error)
+
+    def _on_audition_error(self, title: str, detail: str) -> None:
+        self._set_status(f"{title}.")
+        _error_box(self, title, detail.splitlines()[0] if detail else title, detail)
+
+    def _sync_audition_sources(self) -> None:
+        """Dinleme panellerine **güncel** kaynakları ver (üretmez, sadece bağlar).
+
+        Yankı kaydırıcısı değişince yalnızca parametre güncellenir; ses bir
+        sonraki "dinle" isteğinde **yerelde** üretilir → Gemini kotası korunur.
+        """
+        spec = self.spec
+        narration_path = spec.narration.path or ""
+        music_path = spec.music.path or ""
+        total = float(spec.duration or 0.0)
+        echo = float(getattr(spec.audio, "narration_echo", 0.35))
+        duck = float(getattr(spec.audio, "duck_db", -7.0))
+        self.narration_panel.audition_source(wav_path=narration_path,
+                                             music_path=music_path,
+                                             total_seconds=total, echo=echo,
+                                             duck_db=duck)
+        self.music_panel.audition_source(music_path=music_path,
+                                         narration_wav=narration_path,
+                                         total_seconds=total, echo=echo,
+                                         duck_db=duck)
+        self._refresh_narration_badge()
+
+    def _refresh_narration_badge(self) -> None:
+        """'Ses güncel değil' rozeti — metin değişti, üretim YOK (kota korunur)."""
+        from ..core.audio_monitor import NarrationState
+        from ..services.narration_model import narration_text
+
+        spec = self.spec
+        state = NarrationState(text=getattr(spec.narration, "text", "") or narration_text(spec),
+                               voice=getattr(spec.narration, "voice", "") or "",
+                               style=getattr(spec.narration, "style", "") or "",
+                               wav_path=spec.narration.path or "")
+        current_text = narration_text(spec)
+        badge = state.stale_badge(text=current_text,
+                                  voice=state.voice or "Fola", style=state.style)
+        self.narration_panel.set_echo_badge(badge)
+
+    # --------------------------------------------------- tuvalde blok düzenleme
+    def _sync_blocks(self) -> None:
+        """Tuval bloklarını güncel düzenden kur (1080×1920 koordinatlarıyla)."""
+        from ..core.text import build_layout
+        from ..core.text_blocks import BlocksController, blocks_from_layout
+
+        try:
+            layout = build_layout(self.spec.text, 1080, 1920, float(self.spec.duration))
+            blocks = blocks_from_layout(layout)
+        except Exception:                        # noqa: BLE001 - düzen kurulamazsa çizme
+            self.preview.set_blocks(None)
+            return
+        if not blocks:
+            self.preview.set_blocks(None)
+            return
+        controller = getattr(self.preview, "blocks", None)
+        if controller is None:
+            controller = BlocksController(blocks)
+            self.preview.set_blocks(controller)
+        else:
+            controller.set_blocks(blocks)
+
+    def _on_block_selected(self, kind: str) -> None:
+        labels = {"title": "Başlık", "subtitle": "Alt başlık", "body": "Metin"}
+        if kind:
+            self._set_status(f"{labels.get(kind, kind)} seçildi — sürükleyin, ok "
+                             "tuşları 1 px (Shift 10 px), çift tık düzenle.")
+        else:
+            self._set_status("Seçim kaldırıldı.")
+
+    def _on_block_changed(self, kind: str, rect) -> None:
+        """Blok taşındı/ölçeklendi: ofseti projeye yaz (render ile aynı)."""
+        if len(rect) != 4 or not kind:
+            return
+        x, y, w, h = (float(v) for v in rect)
+        center_x = (x + w / 2) / 1080.0
+        center_y = (y + h / 2) / 1920.0
+        if kind == "title":
+            self.spec.text.offset_x = max(0.0, min(1.0, center_x))
+            self.spec.text.offset_y = max(0.0, min(1.0, center_y))
+        self.preview.set_panel((x / 1080.0, y / 1920.0, w / 1080.0, h / 1920.0))
+        self.dirty = True
+        self._refresh_header()
+        self._sync_panels_from_block(kind, rect)
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
+
+    def _sync_panels_from_block(self, kind: str, rect) -> None:
+        """Kenar çubuğundaki metin alanlarını blok değişikliğiyle eşitle."""
+        x, y, w, h = (float(v) for v in rect)
+        panel = self.content_panel
+        for name, value in (("block_x_spin", x), ("block_y_spin", y),
+                            ("block_w_spin", w), ("block_h_spin", h)):
+            spin = getattr(panel, name, None)
+            if spin is not None and not spin.hasFocus():
+                self._loading = True
+                try:
+                    spin.setValue(value)
+                finally:
+                    self._loading = False
+        self._autosave_timer.start()
+
+    # ---------------------------------------------------- anlık önizleme
+    def _bootstrap_preview(self) -> None:
+        """İlk kare: **anlık** önizleme (proxy video yok)."""
+        self.preview_engine.set_quality(self.settings.get("preview_quality", "fast"))
+        self._sync_blocks()
+        self._sync_audition_sources()
+        self.preview_engine.set_spec(self.spec, ratio=self.ratio_slider.value() / 100.0)
+
+    def _on_engine_frame(self, frame) -> None:
+        """Önizleme motorundan gelen kare (canlı oynatma veya tek kare)."""
+        self.preview.set_frame(frame)
+
+    def _on_engine_playing(self, playing: bool) -> None:
+        self.btn_preview.setText("  Durdur" if playing else "  Önizle")
+        self.btn_preview.setToolTip("Anlık önizlemeyi duraklat" if playing
+                                    else "Anlık önizlemeyi oynat (Ctrl+P)")
+
+    def _toggle_instant_preview(self) -> None:
+        """Önizle düğmesi: kareleri **anında** üretip oynatır (proxy yok)."""
+        self._collect_spec()
+        engine = self.preview_engine
+        if engine.playing:
+            engine.pause()
+            return
+        engine.set_spec(self.spec, ratio=self.ratio_slider.value() / 100.0)
+        engine.play()
+
+    def _render_full_quality(self) -> None:
+        """**Yalnızca** bu düğme tam video (proxy) üretir."""
+        self.preview_engine.request_full_quality()
+        self._render_preview_async()
 
     # ================================================================== UI
     def _build_ui(self) -> None:
@@ -143,7 +297,8 @@ class MainWindow(FramelessWindow):
         self.btn_music.setCursor(Qt.PointingHandCursor)
         header.addWidget(self.btn_music)
         self.btn_preview = button("Önizle", accent=True,
-                                  tooltip="Önizleme videosunu hazırla ve oynat (Ctrl+P)")
+                                  tooltip="Anlık önizlemeyi oynat (Ctrl+P) — kareler "
+                                          "anında üretilir, video kodlanmaz")
         self.btn_preview.setIcon(icons.icon("play"))
         self.btn_preview.setIconSize(icons.icon_size(15))
         header.addWidget(self.btn_preview)
@@ -162,6 +317,8 @@ class MainWindow(FramelessWindow):
         self.center_tabs = QTabWidget()
         self.center_tabs.setDocumentMode(True)
         self.preview = VideoPreview()
+        self.preview.block_selected.connect(self._on_block_selected)
+        self.preview.block_changed.connect(self._on_block_changed)
         self.center_tabs.addTab(self.preview, "Kare")
         self.video_player = VideoPreviewPlayer()
         self.center_tabs.addTab(self.video_player, "Video")
@@ -323,7 +480,7 @@ class MainWindow(FramelessWindow):
         self.preview.drag_started.connect(lambda: self.preview.clear_text_drag())
         self.preview.drag_finished.connect(self._on_edited)
 
-        self.btn_preview.clicked.connect(self._render_preview_async)
+        self.btn_preview.clicked.connect(self._toggle_instant_preview)
         self.btn_music.toggled.connect(self._toggle_preview_music)
         self.btn_render.clicked.connect(self._render_video)
         self.btn_cancel.clicked.connect(self._cancel_render)
@@ -333,7 +490,7 @@ class MainWindow(FramelessWindow):
 
     def _build_shortcuts(self) -> None:
         for keys, slot in (
-            ("Ctrl+P", self._render_preview_async),
+            ("Ctrl+P", self._toggle_instant_preview),
             ("Ctrl+R", self._render_video),
             ("Ctrl+N", self._new_project),
             ("Ctrl+Q", self._open_quran),
@@ -432,10 +589,17 @@ class MainWindow(FramelessWindow):
         self._refresh_header()
         self._update_panel_geometry()
         self._autosave_timer.start()
-        self._preview_timer.start()
+        # Tuval blokları + dinleme kaynakları güncel düzenden
+        self._sync_blocks()
+        self._sync_audition_sources()
+        # Anlık önizleme: 80 ms debounce + iptal (tam video render YOK)
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
 
     def _refresh_preview_soon(self, *_args) -> None:
-        self._preview_timer.start()
+        self._collect_spec()
+        self.preview_engine.set_spec(self.spec,
+                                     ratio=self.ratio_slider.value() / 100.0)
 
     def _refresh_header(self) -> None:
         spec = self.spec
@@ -447,7 +611,9 @@ class MainWindow(FramelessWindow):
 
     def _on_ratio_changed(self, value: int) -> None:
         self.ratio_label.setText(f"%{value}")
-        self._preview_timer.start()
+        ratio = value / 100.0
+        self.preview_engine.set_ratio(ratio)
+        self._refresh_preview_soon()
 
     # ---------------------------------------------------------- taslaklar
     def _autosave(self) -> None:
@@ -577,10 +743,11 @@ class MainWindow(FramelessWindow):
 
     # --------------------------------------------------------- önizleme
     def _render_preview_async(self) -> None:
-        """Önizleme: **kare** (Kare sekmesi) + **video proxy** (Video sekmesi).
+        """**Tam kalite** videosu (proxy): yalnızca açık istekte çalışır.
 
-        Kullanıcı isteği: "Önizle" video hazırlar, sesli oynatır. Kare hızlı geri
-        bildirim için paralel üretilir (aynı işçide).
+        Kullanıcı isteği: proxy **varsayılan akışta olmayacak**. Ayar değişikliği
+        bu yolu tetiklemez; anlık önizleme ``preview_engine`` üzerinden çalışır.
+        Bu yol sadece "Tam kalite" düğmesiyle (``_render_full_quality``) çağrılır.
         """
         if self._preview_worker is not None and self._preview_worker.isRunning():
             return
@@ -1185,7 +1352,7 @@ class MainWindow(FramelessWindow):
             self._update_panel_geometry()
             self.dirty = True
             self._refresh_header()
-            self._preview_timer.start()
+            self._refresh_preview_soon()
             self._autosave_timer.start()
             self._set_status(f"Metin otomatik yerleştirildi (%{cx * 100:.0f}, %{cy * 100:.0f}).")
 
@@ -1281,7 +1448,7 @@ class MainWindow(FramelessWindow):
                 for warning in getattr(outcome, "warnings", []) or []:
                     _error_box(self, "Seslendirme uyarısı", warning)
                 self._autosave_timer.start()
-                self._preview_timer.start()
+                self._refresh_preview_soon()
                 return
             # Başarısız: kullanıcı dostu mesaj + ayrıntı
             self.spec.narration.error = getattr(outcome, "message", "") or "Seslendirme yapılmadı"
@@ -1566,6 +1733,7 @@ class MainWindow(FramelessWindow):
             save_settings(self.settings)
         except OSError as exc:
             self._log(f"Ayar kaydedilemedi: {exc}")
+        self.preview_engine.set_quality(value)
         self._set_status(f"Önizleme kalitesi: {value}")
 
     def _refresh_settings_summary(self) -> None:
@@ -1651,7 +1819,10 @@ class MainWindow(FramelessWindow):
         # Zamanlayıcıları durdur, çalışan işçileri bekle:
         # pencere kapanırken QThread'in yok edilmesi çökme sebebidir.
         self._autosave_timer.stop()
-        self._preview_timer.stop()
+        try:
+            self.preview_engine.shutdown()
+        except Exception:                        # noqa: BLE001 - kapanışı engellemesin
+            pass
         for worker in list(self._workers):
             try:
                 if worker.isRunning():

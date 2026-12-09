@@ -21,7 +21,7 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[MuslimStudio-Setup-1.2.1.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.2.1.exe)**
+1. **[MuslimStudio-Setup-1.3.0.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.0.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
    (`%LOCALAPPDATA%\Programs\MuslimStudio`).
@@ -244,7 +244,7 @@ meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ●  ●  ●   Muslim Studio                                            v1.2.1    │
+│ ●  ●  ●   Muslim Studio                                            v1.3.0    │
 ├────────────┬──────────────────────────────────────────┬──────────────────────┤
 │  İçerik    │  İnşirah Suresi · 17 sn      ♪ [Önizle]  │  İçerik              │
 │  Görünüm   │  [ Kare ] [ Video ]                      │  ─────────────       │
@@ -409,7 +409,7 @@ yedek seslendirici **yoktur** (tek istisna: model kapalıysa video **müzikle**
 
 ### Yazı akışı
 
-> **v1.2.1'de değişti:** imleç (`|`) ve harf harf daktilo efekti **tamamen
+> **Sürüm notu (v1.2.1):** imleç (`|`) ve harf harf daktilo efekti **tamamen
 > kaldırıldı**. Yerine iki biçim geldi (Görünüm → *Yazı akışı*):
 
 | Biçim | Davranış |
@@ -480,7 +480,7 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.2.1`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.3.0`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
@@ -495,9 +495,9 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM muslim_studio/__init__.py içinde APP_VERSION = "1.2.1"
-git tag v1.2.1
-git push origin v1.2.1
+REM muslim_studio/__init__.py içinde APP_VERSION = "1.3.0"
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
 CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
@@ -518,10 +518,10 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.2.1 installer\MuslimStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.3.0 installer\MuslimStudio.iss
 ```
 
-Çıktı: `installer\out\MuslimStudio-Setup-1.2.1.exe`
+Çıktı: `installer\out\MuslimStudio-Setup-1.3.0.exe`
 
 Kurulum betiği (`installer/MuslimStudio.iss`) özellikleri: yönetici izni gerekmez
 (`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\MuslimStudio`,
@@ -684,7 +684,65 @@ v1.2.0'da eklenen testler (`tests/test_v120.py`, **ağ kullanmaz** — sahte otu
   (yukarı/aşağı), kota → **soğuma** ve sıradaki anahtara geçiş, tek anahtarlı eski
   ayarın **taşınması**.
 
-### v1.2.1 — yalnızca hata düzeltmeleri
+### v1.3.0 — anlık önizleme, sesle dinleme, tuvalde yazı düzenleme
+
+Bu sürümde proxy video **varsayılan akıştan çıktı**: önizleme artık kareleri
+**anında** üretiyor. (Tam video yalnızca "Tam kalite" düğmesinde.)
+
+**1. Anlık önizleme (proxy yerine)**
+
+| Ne | Nasıl | Ölçülen |
+|---|---|---|
+| Kare üretimi | Aynı `renderer.Scene`, 540×960 (Hızlı) / 720×1280 (Keskin) | **9,4 ms**/kare (bütçe 20 ms) |
+| Katman önbelleği | Arka plan ve yazı **ayrı** anahtarlarla; yazı değişince duvar yeniden üretilmez | yazı düzenlemesi **41 ms** (önce 232 ms) |
+| Canlı oynatma | `AudioClock` + halka tampon (1,5 sn ileri), yetişemezse kare atlar | **24+ FPS** |
+| Ayar değişikliği | 80 ms debounce + uçuştaki işin iptali | uçtan uca **83 ms** |
+| Tam video | Yalnızca **"Tam kalite"** düğmesi; ayar değişikliği proxy üretmez | proxy isteği **0** (testle) |
+
+**Önizleme = render birebir.** Yazı yerleşimi (satır kırma, font boyutu, konum)
+**her zaman 1080×1920'de** hesaplanır, önizleme yalnızca ölçekler; glif maskeleri
+de kanonik ölçekte çizilip indirgenir. Satır başına glif maskesi örtüşmesi
+(IoU) **1,0000** (önce 0,37).
+
+**2. Videodan bağımsız ses dinleme** (Seslendirme ve Müzik sekmeleri)
+
+* **"Sesi dinle" / "Müziği dinle" / "Karışımı dinle"** — video üretmeden,
+  proxy üretmeden yalnızca ses (WAV) çalar; oynat/durdur, süre, ilerleme çubuğu.
+* **Yankı kaydırıcısı Gemini'yi çağırmaz**: ham TTS sesi diskte saklanır, yankı
+  ve ducking **yerelde** uygulanır (**70–115 ms**, bütçe 1 sn). Test, Gemini
+  fonksiyonlarının çağrılmadığını doğrular.
+* Metin değişince otomatik üretim **yok** → **"Ses güncel değil"** rozeti
+  gösterilir, kota boşa gitmez.
+* Çalma başarısızsa **nedeni** yazılır (`Qt Multimedia` → `winsound` yedeği).
+
+**3. Tuvalde yazı düzenleme**
+
+* Başlık / alt başlık / metin bloklarına **tıkla-seç**, **sürükle-taşı**,
+  **köşe tutamaçlarıyla boyutlandır**.
+* **Ok tuşları 1 px**, **Shift+ok 10 px**, **Esc** seçimi kaldırır,
+  **Ctrl+Z / Ctrl+Y** geri al/yinele.
+* **8 px mıknatıs**: merkez ve kenar kılavuzları ince sarı çizgi olarak belirir,
+  bırakınca kaybolur.
+* Konumlar tuvalden **1080×1920**'ye haritalanır ve render ile **aynı** yere düşer;
+  kenar çubuğu alanları senkron kalır.
+* **Çift tıkla** satır içi düzenleme.
+
+**4. Test ve CI**
+
+* Yeni **Qt başsız** iş akışı (`.github/workflows/test.yml`): Windows + Python
+  3.11 + `QT_QPA_PLATFORM=offscreen`, tüm arayüz testleri PR'da koşar.
+* **F821/F811 kapısı** (`tools/lint_names.py`): tanımsız ad veya kopyala-yapıştır
+  yeniden tanımı build'i kırar (stil uyarıları kırmaz).
+* Performans bütçeleri CI'da donanım toleransıyla ölçülür; yerel değerler
+  yukarıdaki tabloda.
+
+### v1.2.1 — yalnızca hata düzeltmeleri (önceki sürüm)
+
+v1.3.0'dan önceki sürüm. Kapanan beş hata ve test ayrıntıları:
+
+<details>
+<summary>v1.2.1 ayrıntıları (beş hata + testler)</summary>
+
 
 Bu sürümde **yeni özellik yok**; bildirilen beş hata kapatıldı:
 
@@ -725,6 +783,9 @@ gerçek soketli sahte sunucu ile çalışır — fonksiyon taklidi yok, böylece
   çağrısı yok; bayraklar doğru; Windows CI betiği ve workflow bağlantısı mevcut.
 
 ---
+
+
+</details>
 
 ## 11. Sorun giderme
 

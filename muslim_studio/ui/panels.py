@@ -638,6 +638,22 @@ class MusicPanel(SectionPanel):
         self.search_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.search_list.itemDoubleClicked.connect(lambda *_: self.request_music_use())
         sv.addWidget(self.search_list)
+        from .audio_panel import MusicAudition
+
+        audition_box = QGroupBox("Dinle (video üretilmez)")
+        audition_layout = QVBoxLayout(audition_box)
+        audition_layout.setContentsMargins(10, 12, 10, 8)
+        audition_layout.setSpacing(6)
+        self.audition = MusicAudition()
+        audition_layout.addWidget(self.audition)
+        self.audition_status = QLabel("")
+        self.audition_status.setProperty("role", "muted")
+        self.audition_status.setWordWrap(True)
+        audition_layout.addWidget(self.audition_status)
+        self.audition.status.connect(self.audition_status.setText)
+        self.audition.error.connect(self._on_audition_error)
+        layout.addWidget(audition_box)
+
         result_row = QGridLayout()
         result_row.setContentsMargins(0, 0, 0, 0)
         self.btn_preview_result = button("Dinle", tooltip="Parçayı indirmeden dinle")
@@ -770,6 +786,21 @@ class MusicPanel(SectionPanel):
     def set_player_widget(self, widget: QWidget) -> None:
         """Ortak çalar bileşenini yerleştirir (oynat/durdur, süre, ilerleme)."""
         self.player_slot.addWidget(widget)
+
+    # ------------------------------------------------- dinleme (video yok)
+    def _on_audition_error(self, title: str, detail: str) -> None:
+        self.audition_status.setText(f"{title} · {detail.splitlines()[0]}")
+
+    def audition_source(self, *, music_path: str = "", narration_wav: str = "",
+                        total_seconds: float = 0.0, echo: float = 0.35,
+                        duck_db: float = -7.0) -> None:
+        """Dinleme panelinin kaynaklarını güncelle (ana pencere çağırır)."""
+        self.audition.set_source(music_path=music_path, narration_wav=narration_wav,
+                                 total_seconds=total_seconds, echo=echo,
+                                 duck_db=duck_db)
+
+    def set_audition_monitor(self, monitor) -> None:
+        self.audition.set_monitor(monitor)
 
     def _random_seed(self) -> None:
         self.seed_spin.setValue(int(np.random.randint(0, 999999)))
@@ -1105,6 +1136,28 @@ class NarrationPanel(SectionPanel):
         box.setLayout(f)
         layout.addWidget(box)
 
+        # --- Videodan bağımsız dinleme: "Sesi dinle" / "Karışımı dinle" ---
+        from .audio_panel import NarrationAudition
+
+        audition_box = QGroupBox("Dinle (video üretilmez)")
+        audition_layout = QVBoxLayout(audition_box)
+        audition_layout.setContentsMargins(10, 12, 10, 8)
+        audition_layout.setSpacing(6)
+        self.audition = NarrationAudition()
+        audition_layout.addWidget(self.audition)
+        self.audition_status = QLabel("")
+        self.audition_status.setProperty("role", "muted")
+        self.audition_status.setWordWrap(True)
+        audition_layout.addWidget(self.audition_status)
+        self.audition.status.connect(self.audition_status.setText)
+        self.audition.error.connect(self._on_audition_error)
+        self.audition_hint = QLabel("Yankı kaydırıcısı Gemini'yi çağırmaz: ham ses "
+                                    "diskte saklanır, efekt yerelde uygulanır.")
+        self.audition_hint.setProperty("role", "muted")
+        self.audition_hint.setWordWrap(True)
+        audition_layout.addWidget(self.audition_hint)
+        layout.addWidget(audition_box)
+
         adv, adv_layout = advanced_box("Gelişmiş")
         af = form()
         self.lead_spin = QDoubleSpinBox()
@@ -1155,6 +1208,31 @@ class NarrationPanel(SectionPanel):
     def set_voice_warning(self, text: str) -> None:
         self.voice_warning.setText(text)
         self.voice_warning.setVisible(bool(text))
+
+    # ------------------------------------------------- dinleme (video yok)
+    def _on_audition_error(self, title: str, detail: str) -> None:
+        """Dinleme hatası: nedeni **panelde** göster (kutu açıp iş kesilmez)."""
+        self.audition_status.setText(f"{title} · {detail.splitlines()[0]}")
+        self.set_status(title, error=True)
+
+    def audition_source(self, *, wav_path: str = "", total_seconds: float = 0.0,
+                        echo: float = 0.35, music_path: str = "",
+                        duck_db: float = -7.0) -> None:
+        """Dinleme panelinin kaynaklarını güncelle (ana pencere çağırır)."""
+        self.audition.set_source(narration_wav=wav_path, music_path=music_path,
+                                 total_seconds=total_seconds, echo=echo,
+                                 duck_db=duck_db)
+        self.audition_hint.setVisible(bool(wav_path))
+
+    def set_audition_monitor(self, monitor) -> None:
+        self.audition.set_monitor(monitor)
+
+    def set_echo_badge(self, text: str) -> None:
+        """'Ses güncel değil' rozeti (metin değişti, üretim yok — kota korunur)."""
+        self.audition_hint.setText(text or "Yankı kaydırıcısı Gemini'yi çağırmaz: "
+                                           "ham ses diskte saklanır, efekt yerelde "
+                                           "uygulanır.")
+        self.audition_hint.setVisible(bool(text) or self.audition_hint.isVisible())
 
     def load(self, project: Project, index: int = 0) -> None:
         from ..services.narration_model import narration_text

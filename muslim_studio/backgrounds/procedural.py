@@ -47,6 +47,15 @@ def _vertical_gradient(height: int, width: int, stops: list[tuple[float, tuple[i
     return out
 
 
+def _clamp8(value: float) -> int:
+    """Skaler 0..255 kırpma — ``np.clip`` yerine (numpy çağrı yükü yok)."""
+    if value <= 0.0:
+        return 0
+    if value >= 255.0:
+        return 255
+    return int(value)
+
+
 def _radial(height: int, width: int, cx: float, cy: float, radius: float,
             power: float = 2.0) -> np.ndarray:
     """0..1 arası yumuşak radyal alan (H, W, 1).
@@ -121,7 +130,7 @@ def _stone_texture(width: int, height: int, rng: np.random.Generator,
         while x < width:
             w = int(brick_h * rng.uniform(1.6, 3.6))
             jitter = rng.uniform(-11, 11)
-            col = tuple(int(np.clip(c + jitter, 0, 255)) for c in base)
+            col = tuple(_clamp8(c + jitter) for c in base)
             pad = max(1, brick_h // 18)
             x0, y0 = x + pad, y + pad
             x1, y1 = x + w - pad, y + h - pad
@@ -130,9 +139,9 @@ def _stone_texture(width: int, height: int, rng: np.random.Generator,
                 continue
             d.rounded_rectangle((x0, y0, x1, y1), radius=max(1, min(pad * 2, (y1 - y0) // 2)), fill=col)
             d.line((x0, y0, x1, y0),
-                   fill=tuple(int(np.clip(c + 14, 0, 255)) for c in col), width=max(1, pad // 2))
+                   fill=tuple(_clamp8(c + 14) for c in col), width=max(1, pad // 2))
             d.line((x0, y1, x1, y1),
-                   fill=tuple(int(np.clip(c - 18, 0, 255)) for c in col), width=max(1, pad // 2))
+                   fill=tuple(_clamp8(c - 18) for c in col), width=max(1, pad // 2))
             x += w
         y += h
     arr = np.asarray(img).astype(np.float32)
