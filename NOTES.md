@@ -133,3 +133,17 @@ Yöntem:
   NOTES'ta). Yerel: kare 9,4 ms, yazı düzenlemesi 41 ms / uçtan uca 83 ms.
 - `APP_VERSION = "1.3.0"`, README indirme bağlantısı + v1.3.0 bölümü;
   v1.2.1 notları katlanabilir "önceki sürüm" altına alındı.
+
+## v1.3.0 YAYINLANDI (tamam)
+- PR #28 (özellikler) + #29 (gecikme bütçesi) + #30 (rozet imzası, debounce testi)
+  main'e birleştirildi.
+- Release workflow run 48215881089 → **success**; tek asset:
+  `MuslimStudio-Setup-1.3.0.exe` (114.294.663 B).
+- Release "Latest", doğrudan link:
+  https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.0.exe
+- Bu turda düzeltilen gerçek hatalar (CI yakaladı):
+  1. `narration_text(spec)` → fonksiyon (title, subtitle, body) bekliyor (pencere açılışında çökme).
+  2. `_glyph_masks` önizleme yolunda ölçekli çizim (IoU 1.0000 doğrulandı).
+  3. `_masked` maske genişliği 1 px taşması (broadcast hatası).
+  4. Boş tıklamada gereksiz block_changed sinyali.
+- CI kararlılığı: donanım toleransı (`tests/_budget.py`) + enjekte saatli debounce testleri.
