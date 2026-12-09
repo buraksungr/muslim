@@ -48,7 +48,9 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
       — 17 test geçiyor; BUFFER_AHEAD_S=1.5, TARGET_FPS=24, kare atlama 0.18 sn
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
-- [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
+- [x] 5a. `core/preview_refresh.py` — 80 ms debounce, iş iptali, proxy'siz
+      varsayılan akış — 16 test geçiyor (`test_preview_refresh.py`)
+- [ ] 5b. `ui/main_window.py` — denetleyiciyi Qt'ye bağla, "Önizleme hazırlanıyor"
 - [x] 6. `core/audio_monitor.py` — 3 dinleme (anlatım/müzik/karışım), yerel
       yankı/ducking — 21 test geçiyor; yankı değişimi 70-115 ms, Gemini çağrısı
       **yok** (testle doğrulandı), dinleme karışımı = render (< 0,02 fark)
