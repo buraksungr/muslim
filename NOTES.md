@@ -38,8 +38,9 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 
 ## Yapılacaklar (sırayla, her adım ayrı commit)
 - [ ] 0. NOTES.md + ortam notu (bu dosya)
-- [ ] 1. `core/text_blocks.py` — blok modeli, hit-test, taşı/ölçekle, mıknatıs,
-      kılavuz, geri al/yinele (saf, Qt'siz)
+- [x] 1. `core/text_blocks.py` — blok modeli, hit-test, taşı/ölçekle, mıknatıs,
+      kılavuz, geri al/yinele (saf, Qt'siz) — 30 test geçiyor
+      (hit-test proje koordinatında; kenar+merkez mıknatısı; Shift ölçek)
 - [ ] 2. `core/preview_cache.py` — katman önbellekli `PreviewScene`
       (arka plan anahtarı ≠ yazı anahtarı), kare bütçesi ölçümü
 - [ ] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
