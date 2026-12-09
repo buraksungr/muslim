@@ -61,7 +61,22 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           # Qt açılmıyorsa test yanıltıcı biçimde "atlandı" olmasın.
-          python -c "import PySide6.QtGui as g; from PySide6.QtWidgets import QApplication; a=QApplication([]); print('Qt offscreen OK', g.qVersion())"
+          # Ayrıntı: hata çıkarsa tam traceback annotation olarak yayınlanır.
+          $probe = @'
+          import sys, traceback
+          try:
+              from PySide6.QtCore import qVersion
+              from PySide6.QtWidgets import QApplication
+              app = QApplication([])
+              print("Qt offscreen OK", qVersion())
+          except Exception:
+              detail = traceback.format_exc()
+              print(detail)
+              print("::error title=Qt-acilmadi::" + detail.replace("%", "%25").replace("\n", "%0A")[:3000])
+              sys.exit(1)
+          '@
+          $probe | Out-File -FilePath qt_probe.py -Encoding utf8
+          python qt_probe.py
           exit $LASTEXITCODE
 
       - name: Pytest (slow hariç, arayüz dahil)
