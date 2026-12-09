@@ -156,14 +156,13 @@ class MainWindow(FramelessWindow):
     def _refresh_narration_badge(self) -> None:
         """'Ses güncel değil' rozeti — metin değişti, üretim YOK (kota korunur)."""
         from ..core.audio_monitor import NarrationState
-        from ..services.narration_model import narration_text
 
         spec = self.spec
-        state = NarrationState(text=getattr(spec.narration, "text", "") or narration_text(spec),
+        current_text = self._narration_text()
+        state = NarrationState(text=getattr(spec.narration, "text", "") or current_text,
                                voice=getattr(spec.narration, "voice", "") or "",
                                style=getattr(spec.narration, "style", "") or "",
                                wav_path=spec.narration.path or "")
-        current_text = narration_text(spec)
         badge = state.stale_badge(text=current_text,
                                   voice=state.voice or "Fola", style=state.style)
         self.narration_panel.set_echo_badge(badge)
