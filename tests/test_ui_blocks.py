@@ -293,11 +293,14 @@ def test_narration_text_signature_is_respected():
     assert callable(narration_text)
 
 
-def test_audio_monitor_badge_uses_three_parts(spec):
+def test_audio_monitor_badge_uses_three_parts(tmp_path):
     """Rozet, metin/ses/stil üçlüsüyle karşılaştırır (kota koruması)."""
     from muslim_studio.core.audio_monitor import NarrationState
+    from muslim_studio.core.music_library import write_wav
 
+    wav = tmp_path / "raw.wav"
+    write_wav(wav, np.zeros((4800, 2), np.float32), 48000)
     state = NarrationState(text="eski metin", voice="Fola", style="sıcak",
-                           wav_path=str(spec.narration.path or ""))
+                           wav_path=str(wav))
     badge = state.stale_badge(text="yeni metin", voice="Fola", style="sıcak")
     assert "güncel değil" in badge.lower()
