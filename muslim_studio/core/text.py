@@ -51,6 +51,12 @@ def hex_to_rgb(value: str, fallback: tuple[int, int, int] = (243, 228, 194)) -> 
         return fallback
 
 
+#: Yerleşimin hesaplandığı kanonik tuval (render çözünürlüğü). Önizleme
+#: çözünürlükleri buradan **yalnızca ölçeklenir** → "Önizleme = render".
+CANONICAL_WIDTH = 1080
+CANONICAL_HEIGHT = 1920
+
+
 # --------------------------------------------------------------------------- #
 @dataclass
 class TextLine:
@@ -157,6 +163,18 @@ def _build_line_timing(spec: TextSpec, flat: list[str], duration: float,
 # Düzen hesaplama
 # --------------------------------------------------------------------------- #
 def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> Layout:
+    """Yazı yerleşimi — **her zaman** 1080×1920 kanonik tuvalde hesaplanır.
+
+    Önizleme (540×960 / 720×1280) yalnızca ölçekler; satır kırma, font boyutu
+    ve konum render ile **aynı** olur (kullanıcı isteği: "Önizleme = render").
+    """
+    canvas_w, canvas_h, scale = layout_canvas(width, height)
+    layout = _build_layout_at(spec, canvas_w, canvas_h, duration)
+    return scaled_layout(layout, scale)
+
+
+def _build_layout_at(spec: TextSpec, width: int, height: int, duration: float) -> Layout:
+    """Asıl yerleşim hesabı (kanonik 1080×1920 tuvalde çağrılır)."""
     spec.validate()
     color = hex_to_rgb(spec.color)
     accent = hex_to_rgb(spec.accent_color, (201, 162, 39))
@@ -176,9 +194,10 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         panel_x = int(round(spec.offset_x * width - panel_w / 2))
         panel_x = max(margin // 2, min(width - panel_w - margin // 2, panel_x))
     content_w = panel_w - 2 * pad
-    # Küçük önizleme çözünürlüklerinde (ör. 360×640) boyutları oransal küçült;
-    # 1080×1920'de ise telefon-okunur tabanlar geçerli.
-    scale = min(1.0, width / 1080.0)
+    # Kanonik tuvalde (1080×1920) ölçek 1,0: telefon-okunur tabanlar geçerli.
+    # Önizleme çözünürlükleri buraya **hiç** girmez (``build_layout`` önce
+    # kanonik tuvalde hesaplar, sonra oransal ölçekler).
+    scale = min(1.0, width / float(CANONICAL_WIDTH))
     title_size = max(28, int(round(max(spec.title_size, MIN_TITLE_PX) * scale)))
     subtitle_size = max(18, int(round(spec.subtitle_size * scale)))
     min_body = max(20, int(round(MIN_BODY_PX * scale)))
@@ -286,6 +305,60 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
         color=color, accent=accent, duration=duration, fade_out=spec.fade_out,
         reveal_mode=getattr(spec, "reveal_mode", "flow"),
         body_font_size=body_size, body_overflow=body_overflow,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Önizleme = render: yerleşim HER ZAMAN 1080×1920'de
+# --------------------------------------------------------------------------- #
+def layout_canvas(width: int, height: int) -> tuple[int, int, float]:
+    """Yerleşimin hesaplandığı **kanonik** tuval ve ölçek.
+
+    Kullanıcı isteği: "yazı yerleşimini (satır kırma, boyut, konum) HER ZAMAN
+    1080×1920'de hesapla, önizlemede sadece ölçekle." Böylece 540×960 önizleme
+    ile 1080×1920 render **aynı** satır kırılmasını, aynı font boyutunu ve aynı
+    konumu kullanır; tek fark çizim ölçeğidir (fraksiyonel, yuvarlama yok).
+
+    Zaten 1080 genişlikteyse ölçek 1,0 döner (render yolu hiç değişmez).
+    """
+    scale = width / float(CANONICAL_WIDTH)
+    return CANONICAL_WIDTH, CANONICAL_HEIGHT, float(scale)
+
+
+def scaled_layout(layout: Layout, scale: float) -> Layout:
+    """Kanonik (1080×1920) yerleşimi hedef çözünürlüğe **oransal** indirger.
+
+    Konumlar ``int`` yerine **yuvarlanmış** tam sayıya çevrilir; ölçek 1,0 ise
+    yerleşim olduğu gibi döner (render yolu bit birebir aynı kalır).
+    """
+    if abs(scale - 1.0) < 1e-9:
+        return layout
+
+    def s(value: float) -> int:
+        return int(round(float(value) * scale))
+
+    w = max(1, s(layout.width))
+    h = max(1, s(layout.height))
+    lines: list[TextLine] = []
+    for line in layout.lines:
+        lines.append(TextLine(
+            text=line.text, kind=line.kind,
+            font_size=max(8, s(line.font_size)), weight=line.weight,
+            y_top=s(line.y_top), x_anchor=s(line.x_anchor), anchor=line.anchor,
+            line_height=max(1, s(line.line_height)),
+            reveal_start=line.reveal_start, reveal_end=line.reveal_end,
+            word_times=list(line.word_times),
+            word_spans=[(s(a), s(b)) for a, b in line.word_spans],
+        ))
+    return Layout(
+        width=w, height=h, lines=lines,
+        panel_rect=tuple(s(v) for v in layout.panel_rect) if layout.panel_rect else None,
+        ornament_tops=[(s(a), s(b)) for a, b in layout.ornament_tops],
+        ornament_y=[s(v) for v in layout.ornament_y],
+        color=layout.color, accent=layout.accent, duration=layout.duration,
+        fade_out=layout.fade_out, reveal_mode=layout.reveal_mode,
+        body_font_size=max(8, s(layout.body_font_size)),
+        body_overflow=layout.body_overflow,
     )
 
 
@@ -433,7 +506,22 @@ class TextOverlay:
 
     def __init__(self, spec: TextSpec, width: int, height: int, duration: float):
         self.spec = spec
-        self.layout = build_layout(spec, width, height, duration)
+        self.width = int(width)          # çizim tuvali (önizlemede küçük)
+        self.height = int(height)
+        # Glifler kanonik (1080×1920) boyutta çizilir, sonra oransal ölçeklenir.
+        # Böylece önizleme yazısı render'ın **birebir** küçültülmüş hâlidir:
+        # harf aralığı, gölge ve kenar yumuşatma aynı kaynaktan gelir.
+        self._glyph_scale = min(1.0, float(width) / float(CANONICAL_WIDTH))
+        if self._glyph_scale < 0.999:
+            # Kanonik yerleşim **saklanır**: glifler buradan ölçeklenir, böylece
+            # yuvarlanmış değerlerden yeniden kurma kayması olmaz.
+            spec.validate()
+            self._canonical_layout = _build_layout_at(spec, CANONICAL_WIDTH,
+                                                      CANONICAL_HEIGHT, duration)
+            self.layout = scaled_layout(self._canonical_layout, self._glyph_scale)
+        else:
+            self._canonical_layout = None
+            self.layout = build_layout(spec, width, height, duration)
         lay = self.layout
         self._layers: dict[int, _LineLayer] = {}
         self._panel_cache = None
@@ -474,7 +562,15 @@ class TextOverlay:
             return 1.0
         return max(0.0, 1.0 - (t - start) / fade)
 
-    def _line_bbox(self, line: TextLine, font) -> tuple[int, int, int, int]:
+    def _line_bbox(self, line: TextLine, font,
+                   bounds: tuple[int, int] | None = None) -> tuple[int, int, int, int]:
+        """Satırın çizim kutusu. ``bounds`` verilirse o tuvale kırpılır.
+
+        Önizlemede glifler kanonik 1080×1920 tuvalde çizildiği için kırpma da
+        kanonik sınırlarla yapılmalı; yoksa alt satırlar 960 yüksekliğinde
+        kesilip boş maske üretir.
+        """
+        limit_w, limit_h = bounds or (self.layout.width, self.layout.height)
         pad_x = max(8, line.font_size // 3)
         top = line.y_top - int(line.font_size * 0.35)
         bottom = line.y_top + line.line_height + int(line.font_size * 0.45)
@@ -495,12 +591,20 @@ class TextOverlay:
         # Çerçeve sınırları
         x0 = max(0, x0)
         top = max(0, top)
-        x1 = min(self.layout.width, max(x0 + 4, x1))
-        bottom = min(self.layout.height, max(top + 4, bottom))
+        x1 = min(limit_w, max(x0 + 4, x1))
+        bottom = min(limit_h, max(top + 4, bottom))
         return x0, top, x1, bottom
 
     def _glyph_masks(self, line: TextLine) -> tuple[np.ndarray, np.ndarray]:
-        """Satırın tamamı için glif maskesi + gölge (bir kez üretilip önbelleğe alınır)."""
+        """Satırın tamamı için glif maskesi + gölge (bir kez üretilip önbelleğe alınır).
+
+        Önizleme tuvali küçükse satır **kanonik 1080 ölçüsünde** çizilir ve
+        maskeler oransal ölçeklenir (kullanıcı isteği: "önizlemede sadece
+        ölçekle"). Böylece glif maskesi IoU'su ≈ 1 olur.
+        """
+        if self._glyph_scale < 0.999:
+            # Ölçekli modda kanonik maske kullanılır (indeks _base_layer'da çözülür)
+            raise AssertionError("ölçekli modda _glyph_masks çağrılmamalı")
         font = load_font(self.spec.font_family, line.weight, line.font_size)
         x0, y0, x1, y1 = self._line_bbox(line, font)
         w, h = max(1, x1 - x0), max(1, y1 - y0)
@@ -509,6 +613,40 @@ class TextOverlay:
         tx = line.x_anchor - x0
         ty = line.y_top - y0
         draw.text((tx, ty), line.text, font=font, fill=255, anchor=line.anchor)
+        alpha = np.asarray(mask).copy()
+        shadow = np.zeros_like(alpha)
+        if self.spec.shadow:
+            dy, dx = max(2, line.font_size // 22), max(1, line.font_size // 40)
+            if dy < h and dx < w:
+                shadow[dy:, dx:] = (alpha[:-dy, :-dx].astype(np.uint16) * 46 // 100
+                                    ).astype(np.uint8)
+        return alpha, shadow
+
+    def _glyph_masks_scaled(self, idx: int) -> tuple[np.ndarray, np.ndarray]:
+        """Kanonik (1080×1920) glif maskesini önizleme tuvaline indirger."""
+        import cv2
+
+        k = self._glyph_scale
+        canon = self._canonical_layout.lines[idx]
+        alpha_big, shadow_big = self._glyph_masks_canonical(
+            canon, bounds=(CANONICAL_WIDTH, CANONICAL_HEIGHT))
+        size = (max(1, int(round(alpha_big.shape[1] * k))),
+                max(1, int(round(alpha_big.shape[0] * k))))
+        alpha = cv2.resize(alpha_big, size, interpolation=cv2.INTER_AREA)
+        shadow = cv2.resize(shadow_big, size, interpolation=cv2.INTER_AREA)
+        return alpha, shadow
+
+    def _glyph_masks_canonical(self, line: TextLine, *,
+                               bounds: tuple[int, int] | None = None
+                               ) -> tuple[np.ndarray, np.ndarray]:
+        """Kanonik (ölçek 1) glif maskesi — ``_glyph_masks`` ile aynı çizim."""
+        font = load_font(self.spec.font_family, line.weight, line.font_size)
+        x0, y0, x1, y1 = self._line_bbox(line, font, bounds)
+        w, h = max(1, x1 - x0), max(1, y1 - y0)
+        mask = Image.new("L", (w, h), 0)
+        draw = ImageDraw.Draw(mask)
+        draw.text((line.x_anchor - x0, line.y_top - y0), line.text, font=font,
+                  fill=255, anchor=line.anchor)
         alpha = np.asarray(mask).copy()
         shadow = np.zeros_like(alpha)
         if self.spec.shadow:
@@ -606,9 +744,19 @@ class TextOverlay:
         layer = layers.get(idx)
         if layer is not None:
             return layer
-        full_alpha, shadow = self._line_glyphs(line)
-        font = load_font(self.spec.font_family, line.weight, line.font_size)
-        x0, y0, _, _ = self._line_bbox(line, font)
+        if self._glyph_scale < 0.999:
+            # Kanonik ölçekte çizilmiş maske + kanonik kutunun ölçeklenmiş hâli
+            k = self._glyph_scale
+            canon = self._canonical_layout.lines[idx]
+            full_alpha, shadow = self._glyph_masks_scaled(idx)
+            cfont = load_font(self.spec.font_family, canon.weight, canon.font_size)
+            cx0, cy0, _, _ = self._line_bbox(
+                canon, cfont, bounds=(CANONICAL_WIDTH, CANONICAL_HEIGHT))
+            x0, y0 = int(round(cx0 * k)), int(round(cy0 * k))
+        else:
+            full_alpha, shadow = self._line_glyphs(line)
+            font = load_font(self.spec.font_family, line.weight, line.font_size)
+            x0, y0, _, _ = self._line_bbox(line, font)
         layer = _LineLayer()
         layer.full_alpha = full_alpha
         layer.shadow = shadow
@@ -643,6 +791,11 @@ class TextOverlay:
             return layer.alpha, layer.premul
         full = layer.full_alpha
         ramp = reveal.astype(np.uint16)
+        # Maske genişliği katmanla **birebir** aynı olmalı: önizlemede glif
+        # maskesi kanonik ölçekten indirgendiği için yuvarlanmış genişlik
+        # kullanılır (``_line_metrics`` ile 1 px sapabiliyordu).
+        if ramp.shape[0] != full.shape[1]:
+            ramp = np.resize(ramp, full.shape[1])
         alpha = (full.astype(np.uint16) * ramp[None, :] // 255).astype(np.uint8)
         shadow = (layer.shadow.astype(np.uint16) * ramp[None, :] // 255
                   ).astype(np.uint8)

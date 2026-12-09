@@ -64,6 +64,9 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 ## Notlar / kararlar
 - Önizleme = render birebir: ikisi de `renderer.Scene` kullanır; önizleme
   yalnızca düşük çözünürlükte kurulur. "Hızlı 540×960 / Keskin 720×1280".
+- **Yazı yerleşimi HER ZAMAN 1080×1920'de hesaplanır** (`CANONICAL_WIDTH/HEIGHT`),
+  önizleme yalnızca ölçekler; glifler de kanonik ölçekte çizilip indirgenir →
+  satır başına glif maskesi IoU **1.0000** (540/720/810 önizlemede).
 - Varsayılan önizleme kalitesi: **Hızlı (540×960)**.
 
 
@@ -78,3 +81,13 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
   çağrısı kalktı; arka plan 760 → ~600 ms).
 - `build_layout`: kelime sınırları **düzenle aynı font ölçeğinde** üretiliyor
   (540 önizlemede maske kenarı 1080 render'dan kaymıyor).
+
+## Adım 1 (bu tur): yazı yerleşimi kanonik 1080×1920
+- `build_layout` → `_build_layout_at(1080,1920)` + `scaled_layout(scale)`.
+  Render yolu (1080) bit birebir aynı; önizleme oransal küçültme.
+- `TextOverlay`: glif maskeleri **kanonik tuvalde** çizilip `cv2.INTER_AREA`
+  ile indirgeniyor (`_glyph_masks_scaled`, `_glyph_masks_canonical`).
+  Kanonik yerleşim `self._canonical_layout`'da saklanır (yuvarlama kayması yok).
+- `_line_bbox(bounds=...)`: önizlemede kırpma kanonik 1080×1920 sınırlarıyla.
+- Test `tests/test_preview_parity.py` (18 test): satır kırma/font/konum
+  oransallığı, glif IoU > 0,97 (ölçülen **1.0000**), birleşik maske, panel.
