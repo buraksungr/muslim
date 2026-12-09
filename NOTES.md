@@ -1,0 +1,58 @@
+# v1.3.0 — çalışma notları (devam eden)
+
+Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam et.
+
+## Hedefler (kullanıcı isteği)
+1. **Anlık önizleme** — ayar değişince tam video render YOK.
+   - a) Duran kare: < 100 ms (80 ms debounce, iş iptali)
+   - b) Oynatma: ses saati, halka tampon, ≥ 24 FPS @ 540×960, kare atlama
+   - c) Zaman çubuğu: anında kare
+   - Ortak `Scene` (önizleme = render), düşük çözünürlük; katman önbelleği
+     (arka plan yalnız arka plan değişince yeniden hazırlanır)
+   - Proxy mp4 hattı varsayılan akıştan çıkar (elle "Tam kalite" düğmesi kalabilir)
+   - İlerleme: "Önizleme hazırlanıyor" ince gösterge; Render çubuğu ayrı
+2. **Sesleri videodan bağımsız dinleme** — 3 oynatıcı (anlatım / müzik / karışım),
+   yalnız ses (WAV), yankı değişince Gemini TEKRAR ÇAĞRILMAZ (ham TTS önbellek +
+   yerel DSP < 1 sn), "Ses güncel değil" rozeti, winsound yedeği, hata görünür.
+3. **Önizlemede yazı seçme/taşıma/ölçekleme** — blok seçimi (Başlık/Alt başlık/
+   Metin), tutamaçlar, sürükle, köşeden ölçekle (Shift = oran), ok tuşları
+   1 px / Shift+ok 10 px, Esc, Ctrl+Z/Ctrl+Y, kılavuz çizgileri + 8 px mıknatıs,
+   çift tık = satır içi düzenleme, konum projeye kaydedilir (render birebir).
+4. **Kalite/CI** — pyflakes (F821 vb.) CI adımı; Qt headless testler
+   (tıklama/sürükleme/kılavuz/tutamaç) + "proxy hiç çağrılmıyor" testi.
+
+## Ortam durumu (ÖNEMLİ)
+- Sandbox **yenilendi**: `.venv` yoktu, yeniden kuruldu (Py 3.11 + PySide6 6.12.1).
+- `libGL.so.1` vb. sistemde YOK; Debian depoları erişilemiyor (`apt` çalışmıyor).
+- `/tmp/glstub` altında 41 stub kütüphane üretildi (sürüm düğümleri düzgün:
+  `V_0.5.0`, `LIBDBUS_1_3`). **Sonuç: `import PySide6.QtGui` SEGFAULT.**
+  `libQt6Gui.so.6` ctypes ile yükleniyor ama Qt6Gui statik başlatıcılarında
+  çöküyor. gdb/strace yok → teşhis edilemiyor.
+- **Karar:** Qt GUI bu sandbox'ta ÇALIŞTIRILAMAZ (v1.2.1'de de aynıydı).
+  Bu yüzden mimari **Qt'siz test edilebilir** olacak: önizleme/zamanlama/blok
+  mantığı saf modüllerde; Qt yalnızca ince adaptör. Qt arayüz testleri CI'da
+  (Windows) koşacak; burada Qt'siz çekirdek testleri kanıt sayılır.
+- Git: bu sandbox'ta yalnız `f8e5449 Initial commit` vardı. `git reset --soft v1.2.1`
+  ile HEAD v1.2.1'e taşındı (worktree'ye dokunmadan), ağaç birebir doğrulandı,
+  `arena/e11683eb-muslim` yeniden senkronlandı. Yedek: `/tmp/worktree-v121.tgz`.
+
+## Yapılacaklar (sırayla, her adım ayrı commit)
+- [ ] 0. NOTES.md + ortam notu (bu dosya)
+- [ ] 1. `core/text_blocks.py` — blok modeli, hit-test, taşı/ölçekle, mıknatıs,
+      kılavuz, geri al/yinele (saf, Qt'siz)
+- [ ] 2. `core/preview_cache.py` — katman önbellekli `PreviewScene`
+      (arka plan anahtarı ≠ yazı anahtarı), kare bütçesi ölçümü
+- [ ] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
+- [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
+- [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
+- [ ] 6. `core/audio_monitor.py` + `ui/audio_panel.py` — 3 dinleme oynatıcısı,
+      yerel yankı/ducking, winsound yedeği
+- [ ] 7. Testler: `test_text_blocks.py`, `test_preview_cache.py`,
+      `test_preview_performance.py`, `test_audio_monitor.py`
+- [ ] 8. CI: pyflakes adımı (F821/F811 → build kırılır)
+- [ ] 9. Sürüm v1.3.0, README + release notları, PR, tag, Actions yeşil
+
+## Notlar / kararlar
+- Önizleme = render birebir: ikisi de `renderer.Scene` kullanır; önizleme
+  yalnızca düşük çözünürlükte kurulur. "Hızlı 540×960 / Keskin 720×1280".
+- Varsayılan önizleme kalitesi: **Hızlı (540×960)**.
