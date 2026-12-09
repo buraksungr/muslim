@@ -41,8 +41,10 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - [x] 1. `core/text_blocks.py` — blok modeli, hit-test, taşı/ölçekle, mıknatıs,
       kılavuz, geri al/yinele (saf, Qt'siz) — 30 test geçiyor
       (hit-test proje koordinatında; kenar+merkez mıknatısı; Shift ölçek)
-- [ ] 2. `core/preview_cache.py` — katman önbellekli `PreviewScene`
-      (arka plan anahtarı ≠ yazı anahtarı), kare bütçesi ölçümü
+- [x] 2. `core/preview_scene.py` — katman önbellekli `PreviewScene`
+      (arka plan anahtarı ≠ yazı anahtarı), kare bütçesi ölçümü — 23 test geçiyor
+      SONUÇ: yazı değişimi 15 ms (arka plan 700 ms kurulmuyor), kare 9,4 ms
+      (bütçe 20 ms), önizleme=render birebir (aynı çözünürlükte 0 piksel fark)
 - [ ] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
 - [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
@@ -57,3 +59,16 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
 - Önizleme = render birebir: ikisi de `renderer.Scene` kullanır; önizleme
   yalnızca düşük çözünürlükte kurulur. "Hızlı 540×960 / Keskin 720×1280".
 - Varsayılan önizleme kalitesi: **Hızlı (540×960)**.
+
+
+## Adım 2'de yapılan optimizasyonlar (ölçülmüş)
+- `TextOverlay`: glifler satır başına **bir kez** (`_base_layer`); kare başına
+  yalnız maske çarpımı. `composite` 12,7 ms → 1,9 ms.
+- `TextOverlay.bake_static`: scrim+panel sahne kurulurken arka plana **bir kez**
+  gömülür (kare başına ~4,3 ms).
+- `Font.getlength` sonucu satır başına önbellek (`_line_metrics`) — kare başına
+  18 çağrı → 0. (kare 26 ms → 9,4 ms)
+- `procedural._clamp8`: tuğla başına `np.clip` yerine saf Python (12.000 numpy
+  çağrısı kalktı; arka plan 760 → ~600 ms).
+- `build_layout`: kelime sınırları **düzenle aynı font ölçeğinde** üretiliyor
+  (540 önizlemede maske kenarı 1080 render'dan kaymıyor).

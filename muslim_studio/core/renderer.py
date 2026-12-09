@@ -376,6 +376,9 @@ class Scene:
             self.static = None
         else:
             self.static = img
+        # Statik yazı katmanları (scrim + panel) **bir kez** arka plana gömülür.
+        # Böylece kare başına iki tam ekran bindirme yapılmaz (önizleme bütçesi).
+        self.overlay.bake_static(img, consume=True)
         points = self.points()
         self.glow = GlowField(points, self.width, self.height, motion.glow_strength,
                               damp_rect=self.overlay.layout.panel_rect)

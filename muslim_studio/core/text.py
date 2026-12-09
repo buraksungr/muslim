@@ -100,7 +100,8 @@ class Layout:
 # --------------------------------------------------------------------------- #
 def _build_line_timing(spec: TextSpec, flat: list[str], duration: float,
                        layout_lines: list[str] | None = None,
-                       narration_path: str = "") -> list[tuple]:
+                       narration_path: str = "",
+                       render_width: int | None = None) -> list[tuple]:
     """Satır başına ``(reveal_start, reveal_end, word_times, word_spans)``.
 
     Anlatım varsa konuşma segmentlerine hizalanır; yoksa metin videonun
@@ -110,8 +111,13 @@ def _build_line_timing(spec: TextSpec, flat: list[str], duration: float,
 
     timing = build_timing(spec, duration, narration_path=narration_path,
                           lines=list(flat))
-    font = load_font(spec.font_family, spec.font_weight,
-                     max(20, getattr(spec, "body_size", 56)))
+    # Font, düzenle AYNI ölçekte olmalı: punto çözünürlükle ölçeklenir
+    # (``build_layout``), kelime sınırları da aynı ölçekle üretilmeli — aksi
+    # hâlde 540 önizlemede maske kenarları 1080 render'dan kayar.
+    base_size = max(20, int(getattr(spec, "body_size", 56)))
+    if render_width:
+        base_size = max(12, int(round(base_size * min(1.0, render_width / 1080.0))))
+    font = load_font(spec.font_family, spec.font_weight, base_size)
     result: list[tuple] = []
     # Satırlar **sırayla** eşlenir (aynı metin birden çok satırda olabilir)
     by_text: dict[str, list] = {}
@@ -261,7 +267,7 @@ def build_layout(spec: TextSpec, width: int, height: int, duration: float) -> La
     body_start_y = y
 
     # --- Zamanlama (v1.2.1: maske / kelime; imleç ve daktilo yok) ---
-    timing = _build_line_timing(spec, flat, duration)
+    timing = _build_line_timing(spec, flat, duration, render_width=width)
     body_lines: list[TextLine] = []
     for row, text in enumerate(flat):
         line_timing = timing[row] if row < len(timing) else (0.0, 0.5, [], [])
@@ -405,7 +411,10 @@ def build_ornament_layer(span: tuple[int, int], center_y: int, width: int,
 class _LineLayer:
     """Bir satır için önbelleklenmiş alfalar."""
 
-    __slots__ = ("key", "alpha", "premul", "x", "y")
+    #: ``full_alpha``/``shadow``/``color``: maskesiz glifler (bir kez üretilir).
+    #: Kare başına yalnızca alfa = full_alpha * maske çarpımı yapılır.
+    __slots__ = ("key", "alpha", "premul", "x", "y", "full_alpha", "shadow",
+                 "color", "shadow_color")
 
     def __init__(self) -> None:
         self.key: tuple | None = None
@@ -413,6 +422,10 @@ class _LineLayer:
         self.premul = np.zeros((1, 1, 3), np.uint8)
         self.x = 0
         self.y = 0
+        self.full_alpha: np.ndarray | None = None
+        self.shadow: np.ndarray | None = None
+        self.color: np.ndarray | None = None
+        self.shadow_color: np.ndarray | None = None
 
 
 class TextOverlay:
@@ -505,6 +518,26 @@ class TextOverlay:
                                     ).astype(np.uint8)
         return alpha, shadow
 
+    def _line_metrics(self, line: TextLine) -> tuple[int, int, int, int, int]:
+        """(x0, x1, genişlik, metin uzunluğu) — satır başına bir kez hesaplanır.
+
+        ``Font.getlength`` pahalıdır ve kare başına 18 kez çağrılıyordu; değer
+        satır boyunca **sabittir**, bu yüzden önbelleklenir.
+        """
+        cache = getattr(self, "_metrics_cache", None)
+        if cache is None:
+            cache = self._metrics_cache = {}
+        key = id(line)
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        font = load_font(self.spec.font_family, line.weight, line.font_size)
+        x0, _y0, x1, _y1 = self._line_bbox(line, font)
+        metrics = (x0, x1, max(1, x1 - x0), max(1, int(font.getlength(line.text) or 1)),
+                   line.font_size)
+        cache[key] = metrics
+        return metrics
+
     def _reveal_map(self, line: TextLine, t: float) -> np.ndarray | None:
         """Satırın o anki görünürlük haritası (0..255, maske/kelime).
 
@@ -513,11 +546,9 @@ class TextOverlay:
 
         Hiç görünür değilse ``None``.
         """
+        x0, _x1, w, length, _fs = self._line_metrics(line)
         font = load_font(self.spec.font_family, line.weight, line.font_size)
-        x0, _y0, x1, _y1 = self._line_bbox(line, font)
-        w = max(1, x1 - x0)
         mode = getattr(self.layout, "reveal_mode", "flow")
-        length = max(1, int(font.getlength(line.text) or 1))
 
         if mode == "word" and line.word_times:
             alphas = [word_alpha(t, start, end) for start, end in line.word_times]
@@ -563,33 +594,59 @@ class TextOverlay:
             return None
         return map_
 
-    def _compose_layer(self, line: TextLine, key: tuple) -> _LineLayer:
-        """Satır katmanını (önbelleklenmiş glif + maske) üretir."""
+    def _base_layer(self, idx: int, line: TextLine) -> _LineLayer:
+        """Maskesiz glif katmanı — satır başına **bir kez** üretilir.
+
+        Kare başına maliyet: yalnızca ``full_alpha * maske`` çarpımı (ve gerekirse
+        renk ön çarpımı). Böylece yazı akışı animasyonu kare bütçesine sığar.
+        """
+        layers = getattr(self, "_base_layers", None)
+        if layers is None:
+            layers = self._base_layers = {}
+        layer = layers.get(idx)
+        if layer is not None:
+            return layer
         full_alpha, shadow = self._line_glyphs(line)
-        reveal = getattr(self, "_reveal_cache", {}).get(id(line), None)
-        alpha = full_alpha
-        if reveal is not None:
-            alpha = (full_alpha.astype(np.uint16) * reveal.astype(np.uint16)[None, :]
-                     // 255).astype(np.uint8)
-            shadow = (shadow.astype(np.uint16) * reveal.astype(np.uint16)[None, :]
-                      // 255).astype(np.uint8)
-        # Toplam alfa ve premultiplied renk: tek geçişli birleştirme
-        at = alpha.astype(np.uint16)
-        ast = shadow.astype(np.uint16)
-        combined = np.minimum(255, at + ast).astype(np.uint8)
-        color = np.array(self.layout.color, dtype=np.uint16)
-        shadow_color = np.array((6, 5, 4), dtype=np.uint16)
-        premul = ((at[..., None] * color + ast[..., None] * shadow_color) // 255
-                  ).astype(np.uint8)
         font = load_font(self.spec.font_family, line.weight, line.font_size)
         x0, y0, _, _ = self._line_bbox(line, font)
         layer = _LineLayer()
-        layer.key = key
-        layer.alpha = combined
-        layer.premul = premul
+        layer.full_alpha = full_alpha
+        layer.shadow = shadow
+        layer.color = np.array(self.layout.color, dtype=np.uint16)
+        layer.shadow_color = np.array((6, 5, 4), dtype=np.uint16)
         layer.x = x0
         layer.y = y0
+        # Opaklık uygulanmamış hâli de sakla: çoğu karede maske tamamen açıktır.
+        layer.alpha, layer.premul = self._combine(layer.full_alpha, layer.shadow,
+                                                  layer.color, layer.shadow_color)
+        layers[idx] = layer
         return layer
+
+    @staticmethod
+    def _combine(alpha: np.ndarray, shadow: np.ndarray, color: np.ndarray,
+                 shadow_color: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """alfa + gölge → (toplam alfa, ön çarpımlı renk)."""
+        at = alpha.astype(np.uint16)
+        ast = shadow.astype(np.uint16)
+        combined = np.minimum(255, at + ast).astype(np.uint8)
+        premul = ((at[..., None] * color + ast[..., None] * shadow_color) // 255
+                  ).astype(np.uint8)
+        return combined, premul
+
+    def _masked(self, layer: _LineLayer,
+                reveal: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+        """Katmana yatay maskeyi uygula → (alfa, premul).
+
+        ``reveal`` None ise katman tamamen görünür (önbellekteki hâli döner).
+        """
+        if reveal is None:
+            return layer.alpha, layer.premul
+        full = layer.full_alpha
+        ramp = reveal.astype(np.uint16)
+        alpha = (full.astype(np.uint16) * ramp[None, :] // 255).astype(np.uint8)
+        shadow = (layer.shadow.astype(np.uint16) * ramp[None, :] // 255
+                  ).astype(np.uint8)
+        return self._combine(alpha, shadow, layer.color, layer.shadow_color)
 
     def _line_glyphs(self, line: TextLine) -> tuple[np.ndarray, np.ndarray]:
         """Tam satır glif maskesi (önbellekli)."""
@@ -617,15 +674,11 @@ class TextOverlay:
         lay = self.layout
         fade = self._global_fade(t)
 
-        # 0) Scrim (yumuşak okunabilirlik karartması) — panelden ÖNCE
-        if self._scrim_cache is not None:
-            a, p, x, y = self._scrim_cache
-            self._blend(frame, a, p, x, y)
-
-        # 1) Panel
-        if self._panel_cache is not None:
-            a, p, x, y = self._panel_cache
-            self._blend(frame, a, p, x, y)
+        # 0-1) Scrim + panel: statik katmanlar. ``bake_static`` çağrılmadıysa
+        #      (tek karelik çizim) burada uygulanır; ısınmış sahnede bir kez
+        #      arka plana gömülmüştür → kare başına maliyet yok.
+        if self._scrim_cache is not None or self._panel_cache is not None:
+            self.bake_static(frame)
 
         # 2) Ornamentler — başlıkla **birlikte** belirir (tek başına görünmez)
         if self._ornament_cache is not None:
@@ -638,28 +691,20 @@ class TextOverlay:
                     a = (a.astype(np.uint16) * int(round(reveal * 255)) // 255).astype(np.uint8)
                 self._blend(frame, a, p, x, y)
 
-        # 3) Satırlar
+        # 3) Satırlar — glifler satır başına bir kez üretilir (``_base_layer``);
+        #    kare başına yalnızca maske çarpımı + bindirme yapılır.
         for idx, line in enumerate(lay.lines):
+            layer = self._base_layer(idx, line)
             if line.kind != "body":
                 reveal = smoothstep((t - 0.25) / 0.8)
                 if reveal <= 0.0:
                     continue
-                key = ("s", idx, min(31, int(round(reveal * 31))))
-                layer = self._layers.get(idx)
-                if layer is None or layer.key != key:
-                    self._reveal_cache = {}
-                    layer = self._compose_layer(line, key)
-                    # Statik satırlarda alfa animasyonu katmana uygulanır
-                    if reveal < 0.999:
-                        layer.alpha = (layer.alpha.astype(np.uint16)
-                                       * int(round(reveal * 255)) // 255).astype(np.uint8)
-                        layer.premul = (layer.premul.astype(np.uint16)
-                                        * int(round(reveal * 255)) // 255).astype(np.uint8)
-                    self._layers[idx] = layer
-                if fade < 0.999:
-                    self._apply_with_fade(frame, layer, fade)
-                else:
+                opacity = fade * min(1.0, reveal)
+                if opacity >= 0.999:
                     self._blend(frame, layer.alpha, layer.premul, layer.x, layer.y)
+                else:
+                    self._blend_scaled(frame, layer.alpha, layer.premul,
+                                       layer.x, layer.y, opacity)
                 continue
 
             # --- Gövde: akıcı maske veya kelime kelime ---
@@ -667,16 +712,14 @@ class TextOverlay:
             if reveal is None and t < line.reveal_start:
                 continue
             # Hafif yukarı kayma: satır belirirken 6 px aşağıdan gelir
-            drift = drift_offset(t, line.reveal_start, line.reveal_end, pixels=6.0)
-            state_key = int(round(t * 12))            # 1/12 sn kare anahtarı
-            key = ("b", idx, state_key, int(round(fade * 63)))
-            self._reveal_cache = {id(line): reveal}
-            layer = self._compose_layer(line, key)
+            drift = int(round(drift_offset(t, line.reveal_start, line.reveal_end,
+                                           pixels=6.0)))
+            alpha, premul = self._masked(layer, reveal)
             if fade < 0.999:
-                self._apply_with_fade(frame, layer, fade, dy=int(round(drift)))
+                self._blend_scaled(frame, alpha, premul, layer.x,
+                                   layer.y + drift, fade)
             else:
-                self._blend(frame, layer.alpha, layer.premul, layer.x,
-                            layer.y + int(round(drift)))
+                self._blend(frame, alpha, premul, layer.x, layer.y + drift)
 
     def _last_body_index(self) -> int:
         for i in range(len(self.layout.lines) - 1, -1, -1):
@@ -684,11 +727,32 @@ class TextOverlay:
                 return i
         return -1
 
-    def _apply_with_fade(self, frame: np.ndarray, layer: _LineLayer, fade: float,
-                         dy: int = 0) -> None:
-        a = (layer.alpha.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
-        p = (layer.premul.astype(np.uint16) * int(round(fade * 255)) // 255).astype(np.uint8)
-        self._blend(frame, a, p, layer.x, layer.y + int(dy))
+    def bake_static(self, frame: np.ndarray, *, consume: bool = False) -> None:
+        """Scrim + paneli kareye işle (zamandan bağımsız katmanlar).
+
+        ``consume=True``: katmanlar tüketilir; sahne bunları bir kez arka plan
+        dokusuna gömdüğünde kullanılır (kare başına ~4,3 ms kazanç).
+        ``consume=False``: katmanlar korunur; tek karelik çizimde (``composite``
+        doğrudan çağrıldığında) her seferinde uygulanabilir.
+        """
+        for cache in (self._scrim_cache, self._panel_cache):
+            if cache is not None:
+                a, p, x, y = cache
+                self._blend(frame, a, p, x, y)
+        if consume:
+            self._scrim_cache = None
+            self._panel_cache = None
+
+    @classmethod
+    def _blend_scaled(cls, frame: np.ndarray, alpha: np.ndarray, premul: np.ndarray,
+                      x: int, y: int, opacity: float) -> None:
+        """Katmanı ``opacity`` (0..1) ile bindir (küresel kararma / beliriş)."""
+        level = int(round(max(0.0, min(1.0, opacity)) * 255))
+        if level <= 0:
+            return
+        a = (alpha.astype(np.uint16) * level // 255).astype(np.uint8)
+        p = (premul.astype(np.uint16) * level // 255).astype(np.uint8)
+        cls._blend(frame, a, p, x, y)
 
 
 def render_text_preview(spec: TextSpec, width: int, height: int, duration: float,
