@@ -1,0 +1,92 @@
+name: Testler (Qt başsız)
+
+# Qt arayüzü bu ortamda gerçek ekran olmadan (QT_QPA_PLATFORM=offscreen)
+# test edilir. Böylece release tag'i atmadan önce arayüz doğrulanır.
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest + lint (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Bağımlılıklar
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+          python -m pip list --format=columns |
+            Select-String -Pattern "PySide6|opencv|Pillow|numpy|imageio|pytest|pyflakes"
+
+      - name: FFmpeg ikilisi (imageio-ffmpeg)
+        shell: pwsh
+        run: |
+          $exe = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          Write-Host "FFmpeg: $exe"
+          if (-not (Test-Path $exe)) { throw "imageio-ffmpeg ikilisi indirilemedi" }
+          & $exe -version | Select-Object -First 1
+
+      - name: Python ad denetimi (F821/F811)
+        shell: pwsh
+        run: |
+          python tools/lint_names.py
+          exit $LASTEXITCODE
+
+      - name: Qt kullanılabilirlik kontrolü (offscreen)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          # Qt açılmıyorsa test yanıltıcı biçimde "atlandı" olmasın.
+          python -c "import PySide6.QtGui as g; from PySide6.QtWidgets import QApplication; a=QApplication([]); print('Qt offscreen OK', g.qVersion())"
+          exit $LASTEXITCODE
+
+      - name: Pytest (slow hariç, arayüz dahil)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest -m "not slow" -rA -q 2>&1 | Tee-Object -FilePath pytest.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            $key = Select-String -Path pytest.log -Pattern "^(FAILED|ERROR)|^E  |^E\s|assert" |
+                   Select-Object -First 40 | ForEach-Object { $_.Line.Trim() }
+            if (-not $key) { $key = (Get-Content pytest.log -Tail 40) }
+            $msg = ($key -join "%0A")
+            $msg = $msg.Replace("%", "%25").Replace("%250A", "%0A")
+            if ($msg.Length -gt 3500) { $msg = $msg.Substring(0, 3500) }
+            Write-Host "::error title=Pytest-hatasi::$msg"
+          }
+          exit $rc
+
+      - name: Log yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-log
+          path: pytest.log
+          if-no-files-found: ignore
+          retention-days: 14
