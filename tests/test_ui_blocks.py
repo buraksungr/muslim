@@ -277,3 +277,30 @@ def test_no_blocks_falls_back_to_legacy_drag(app, spec):
     assert widget.blocks is None
     assert widget.screen_rect_of("title") is None
     assert widget.handle_rects() == []
+
+
+# --------------------------------------------------------------------------- #
+# Ana pencere: rozet metni çağrısı (regresyon: narration_text(spec) yanlıştı)
+# --------------------------------------------------------------------------- #
+def test_narration_text_signature_is_respected():
+    """``narration_text`` 3 argüman ister; spec ile çağrılmamalı."""
+    import inspect
+
+    from muslim_studio.services.narration_model import narration_text
+
+    parameters = list(inspect.signature(narration_text).parameters)
+    assert parameters == ["title", "subtitle", "body"]
+    assert callable(narration_text)
+
+
+def test_audio_monitor_badge_uses_three_parts(tmp_path):
+    """Rozet, metin/ses/stil üçlüsüyle karşılaştırır (kota koruması)."""
+    from muslim_studio.core.audio_monitor import NarrationState
+    from muslim_studio.core.music_library import write_wav
+
+    wav = tmp_path / "raw.wav"
+    write_wav(wav, np.zeros((4800, 2), np.float32), 48000)
+    state = NarrationState(text="eski metin", voice="Fola", style="sıcak",
+                           wav_path=str(wav))
+    badge = state.stale_badge(text="yeni metin", voice="Fola", style="sıcak")
+    assert "güncel değil" in badge.lower()

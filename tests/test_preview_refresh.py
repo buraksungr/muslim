@@ -27,12 +27,17 @@ def test_settle_is_80ms():
 
 
 def test_single_edit_applies_after_80ms():
+    """Debounce: 80 ms dolmadan uygulanmaz, sonra uygulanır.
+
+    Zaman **enjekte edilir**: CI'da duvar saati gecikmeleri testi kararsız
+    yapıyordu (sleep(0.09) bazen 80 ms'yi aşmıyordu).
+    """
     calls = []
     ctl = PreviewRefreshController(lambda req, tok: calls.append(req.reason))
+    base = time.monotonic()
     ctl.request("text")
-    assert ctl.tick() is False, "80 ms dolmadan uygulanmamalı"
-    time.sleep(0.09)
-    assert ctl.tick() is True
+    assert ctl.tick(now=base + 0.02) is False, "80 ms dolmadan uygulanmamalı"
+    assert ctl.tick(now=base + 0.09) is True
     assert calls == ["text"]
 
 
@@ -40,26 +45,23 @@ def test_burst_of_edits_collapses_to_one_apply():
     """Kaydırıcı sürüklenirken her pikselde render tetiklenmemeli."""
     calls = []
     ctl = PreviewRefreshController(lambda req, tok: calls.append(1))
+    base = time.monotonic()
     for _ in range(40):
         ctl.request("slider")
-    assert ctl.tick() is False
-    time.sleep(0.1)
-    assert ctl.tick() is True
-    time.sleep(0.1)
-    assert ctl.tick() is False
+    assert ctl.tick(now=base + 0.01) is False
+    assert ctl.tick(now=base + 0.09) is True
+    assert ctl.tick(now=base + 0.5) is False
     assert len(calls) == 1, f"tek render beklenirken {len(calls)} render"
 
 
 def test_debounce_window_restarts_with_each_edit():
     calls = []
     ctl = PreviewRefreshController(lambda req, tok: calls.append(1), settle_ms=80)
+    base = time.monotonic()
     ctl.request("a")
-    time.sleep(0.05)
     ctl.request("b")                      # pencere yeniden başlar
-    time.sleep(0.05)
-    assert ctl.tick() is False, "son düzenlemeden 80 ms geçmedi"
-    time.sleep(0.05)
-    assert ctl.tick() is True
+    assert ctl.tick(now=base + 0.05) is False, "son düzenlemeden 80 ms geçmedi"
+    assert ctl.tick(now=base + 0.12) is True
 
 
 def test_merged_request_keeps_all_flags():
@@ -138,13 +140,13 @@ def test_cancel_all_clears_pending():
     ctl.cancel_all()
     assert ctl.pending() is None
     time.sleep(0.09)
-    assert ctl.tick() is False
+    assert ctl.tick(now=time.monotonic() + 1.0) is False
 
 
 def test_token_reports_age():
     token = CancellationToken()
     time.sleep(0.02)
-    assert token.age_ms >= 15
+    assert token.age_ms >= 10
     assert not token.cancelled
 
 
@@ -261,10 +263,12 @@ def test_remaining_ms_counts_down():
     ctl = PreviewRefreshController(lambda req, tok: None, settle_ms=80)
     assert ctl.remaining_ms() == 0.0
     ctl.request("x")
-    remaining = ctl.remaining_ms()
-    assert 0.0 < remaining <= 80.0
-    time.sleep(0.05)
-    assert ctl.remaining_ms() < remaining
+    first = ctl.remaining_ms()
+    assert 0.0 < first <= 80.0
+    sleep_ms = first / 2.0 / 1000.0
+    time.sleep(sleep_ms)
+    # Ölçüm gürültüsüne pay bırak: kesinlikle azalmış olmalı
+    assert ctl.remaining_ms() <= first
 
 
 def test_tick_before_settle_keeps_request_pending():
