@@ -45,7 +45,7 @@ Son güncelleme: bu dosya her adımda güncellenir. Kesinti olursa buradan devam
       (arka plan anahtarı ≠ yazı anahtarı), kare bütçesi ölçümü — 23 test geçiyor
       SONUÇ: yazı değişimi 15 ms (arka plan 700 ms kurulmuyor), kare 9,4 ms
       (bütçe 20 ms), önizleme=render birebir (aynı çözünürlükte 0 piksel fark)
-- [ ] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
+- [x] 3. `core/preview_clock.py` — ses saati + halka tampon + kare atlama
 - [ ] 4. `ui/preview.py` — blok seçim/tutamaç/kılavuz çizimi (Qt adaptör)
 - [ ] 5. `main_window.py` — 80 ms debounce, iptal, proxy'siz varsayılan akış
 - [ ] 6. `core/audio_monitor.py` + `ui/audio_panel.py` — 3 dinleme oynatıcısı,
