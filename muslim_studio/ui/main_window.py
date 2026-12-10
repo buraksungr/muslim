@@ -1720,7 +1720,8 @@ class MainWindow(FramelessWindow):
     def _open_logs(self) -> None:
         from ..logging_setup import current_log_path
 
-        path = current_log_path()
+        # ``current_log_path`` bir **modül değişkeni** (Path | None); çağrılamaz.
+        path = current_log_path() if callable(current_log_path) else current_log_path
         if path is not None and Path(path).exists():
             self._open_path(Path(path).parent)
         else:

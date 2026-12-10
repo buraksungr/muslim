@@ -1380,7 +1380,12 @@ class SettingsPanel(SectionPanel):
             except OSError:
                 pass
         for path in folder.glob("*.part.mp4"):
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # Windows: başka süreç (ffmpeg/oynatıcı) dosyayı tutuyor
+                # olabilir; temizlik asla çökertmez.
+                pass
         self.cache_label.setText(f"{removed} önizleme dosyası silindi.")
         return removed
 

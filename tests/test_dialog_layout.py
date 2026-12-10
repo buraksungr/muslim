@@ -235,7 +235,8 @@ def test_settings_bulk_add_box_and_buttons(app, fake_screen):
     dialog._add_bulk_keys()
     app.processEvents()
 
-    assert dialog.keys_status.text().startswith("2 eklendi, 1 tekrar, 1 geçersiz")
+    # Ayarlarda A anahtarı zaten var → A + yapıştırma içi A tekrarı = 2 tekrar.
+    assert dialog.keys_status.text().startswith("2 eklendi, 2 tekrar, 1 geçersiz")
     # TAM anahtar arayüzde görünmez (yalnızca maskeli).
     shown = " ".join(dialog.keys_list.item(i).text()
                      for i in range(dialog.keys_list.count()))
@@ -254,5 +255,5 @@ def test_settings_bulk_add_box_and_buttons(app, fake_screen):
 
     save_keys(dialog.settings, dialog._gemini_keys)
     stored = dialog.settings.get("gemini_api_keys") or []
-    assert len([item for item in stored if item.get("key") in keys]) == 3
+    assert len([item for item in stored if item.get("key") in keys]) == 3  # A, B, C
     dialog.close()

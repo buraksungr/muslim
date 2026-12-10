@@ -189,10 +189,29 @@ def test_all_signals_are_signal_objects(app):
             value = getattr(cls, attr, None)
             if not isinstance(value, Signal):
                 continue
-            # Sinyal nesnesi sınıf düzeyinde ``callable`` **değil**;
-            # doğrudan çağrılırsa ``TypeError`` → v1.3.0'daki hata.
+            # Sinyal nesnesi her zaman ``emit``/``connect`` taşır ve
+            # ``request_music_use()`` gibi doğrudan çağrı **TypeError** verir
+            # (v1.3.0 hatası). PySide6 sürümüne göre ``callable()`` değişebildiği
+            # için asıl sözleşmeyi (emit/connect) denetliyoruz.
             assert isinstance(value, Signal)
-            assert not callable(value)
+            assert hasattr(value, "emit") and hasattr(value, "connect")
+
+
+def test_signal_direct_call_raises_type_error(app, offline):
+    """Sinyali doğrudan çağırmak ``TypeError`` verir → ``.emit()`` şart.
+
+    v1.3.0'da düğme bu yüzden çöküyordu; bu sözleşme korunmalı.
+    """
+    from muslim_studio.ui.panels import MusicPanel
+
+    panel = MusicPanel()
+    try:
+        panel.request_music_use()
+    except TypeError:
+        pass
+    else:                                  # pragma: no cover - olmamalı
+        pytest.fail("sinyal doğrudan çağrılabilir olmamalı — .emit() kullanın")
+    panel.deleteLater()
 
 
 @pytest.mark.parametrize("section", SECTIONS)

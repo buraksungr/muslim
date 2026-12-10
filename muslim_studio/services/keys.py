@@ -342,6 +342,7 @@ def add_bulk(text: str, existing: list[ApiKey]) -> BulkResult:
         if not key:
             continue
         if key in seen:
+            # Listede ya da bu yapıştırmada daha önce görüldü → tekrar.
             result.duplicates.append(key)
             continue
         reason = ""
