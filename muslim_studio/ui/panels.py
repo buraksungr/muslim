@@ -636,7 +636,10 @@ class MusicPanel(SectionPanel):
         self.search_list = QListWidget()
         self.search_list.setMinimumHeight(120)
         self.search_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.search_list.itemDoubleClicked.connect(lambda *_: self.request_music_use())
+        # Sinyal **çağrılmaz**, yayınlanır (.emit). Doğrudan çağrı
+        # "native Qt signal instance is not callable" hatası veriyordu.
+        self.search_list.itemDoubleClicked.connect(
+            lambda *_: self.request_music_use.emit())
         sv.addWidget(self.search_list)
         from .audio_panel import MusicAudition
 
