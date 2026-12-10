@@ -236,10 +236,13 @@ def test_synthesize_writes_wav(fake, home):
     posts = fake.calls("generateContent")
     assert posts, fake.requests
     body = json.loads(posts[0]["body"])
-    # Model + speech_metadata sözleşmesi
+    # Model + generateContent şeması (v1.3.1: üst düzey ek alan YOK)
     assert "gemini-3.8-flash-tts" in posts[0]["path"]
     assert body["generationConfig"]["responseModalities"] == ["AUDIO"]
-    assert body["speech_metadata"]["speaker"] == "Fola"
+    assert (body["generationConfig"]["speechConfig"]["voiceConfig"]
+            ["prebuiltVoiceConfig"]["voiceName"]) == "Fola"
+    assert "response_format" not in body and "speech_metadata" not in body
+    assert gemini_tts.validate_payload(body) == []
 
 
 def test_synthesize_uses_cache_second_time(fake, home):
