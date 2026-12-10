@@ -168,6 +168,12 @@ Yöntem:
 - [x] Sürüm 1.3.1: `APP_VERSION`, README (indirme linki + v1.3.1 bölümü),
   `installer/MuslimStudio.iss` varsayılanı.
 
-## Kaldı
-- [ ] CI yeşil → PR → main → tag `v1.3.1` → release workflow yeşil →
-      yalnızca `MuslimStudio-Setup-1.3.1.exe`.
+## v1.3.1 YAYINLANDI (tamam)
+- PR #31 → main birleşti (b4592bf). PR check 48532880104 **pass** (6m18s).
+- Tag `v1.3.1` → release workflow 48534057109 **success** (tüm adımlar yeşil:
+  sürüm=tag denetimi, PyInstaller paket, paket içeriği, exe açılış + --selftest,
+  Inno Setup derleme, sessiz kur/kaldır testi, yükleme).
+- Release "Latest", **tek asset**: `MuslimStudio-Setup-1.3.1.exe` (114.302.327 B).
+- Doğrudan link:
+  https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.1.exe
+- Not: console_check.log denetimi ortam nedeniyle atlandı (bilinen, ürün hatası değil).
