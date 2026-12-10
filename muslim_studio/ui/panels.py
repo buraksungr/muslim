@@ -636,7 +636,10 @@ class MusicPanel(SectionPanel):
         self.search_list = QListWidget()
         self.search_list.setMinimumHeight(120)
         self.search_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.search_list.itemDoubleClicked.connect(lambda *_: self.request_music_use())
+        # Sinyal **çağrılmaz**, yayınlanır (.emit). Doğrudan çağrı
+        # "native Qt signal instance is not callable" hatası veriyordu.
+        self.search_list.itemDoubleClicked.connect(
+            lambda *_: self.request_music_use.emit())
         sv.addWidget(self.search_list)
         from .audio_panel import MusicAudition
 
@@ -1377,7 +1380,12 @@ class SettingsPanel(SectionPanel):
             except OSError:
                 pass
         for path in folder.glob("*.part.mp4"):
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # Windows: başka süreç (ffmpeg/oynatıcı) dosyayı tutuyor
+                # olabilir; temizlik asla çökertmez.
+                pass
         self.cache_label.setText(f"{removed} önizleme dosyası silindi.")
         return removed
 

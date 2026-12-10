@@ -21,7 +21,7 @@ arka planla çalışmaya devam eder.
 
 Hazır Windows kurulumu — **Python kurmanız gerekmez**, FFmpeg ve fontlar pakete dahildir:
 
-1. **[MuslimStudio-Setup-1.3.0.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.0.exe)**
+1. **[MuslimStudio-Setup-1.3.1.exe](https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.1.exe)**
    dosyasını indirin (tüm sürümler: [Releases](https://github.com/buraksungr/muslim/releases)).
 2. Kurulumu **çalıştırın** — yönetici izni istemez, kişisel klasöre kurulur
    (`%LOCALAPPDATA%\Programs\MuslimStudio`).
@@ -244,7 +244,7 @@ meali indirip düzenlemenize izin verir. Hiçbir anahtar gerekmez.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ●  ●  ●   Muslim Studio                                            v1.3.0    │
+│ ●  ●  ●   Muslim Studio                                            v1.3.1    │
 ├────────────┬──────────────────────────────────────────┬──────────────────────┤
 │  İçerik    │  İnşirah Suresi · 17 sn      ♪ [Önizle]  │  İçerik              │
 │  Görünüm   │  [ Kare ] [ Video ]                      │  ─────────────       │
@@ -480,7 +480,7 @@ output/
 
 | Tetikleyici | Sonuç |
 |---|---|
-| `v*` biçiminde **tag push** (örn. `v1.3.0`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
+| `v*` biçiminde **tag push** (örn. `v1.3.1`) | Testler → derleme → **kurulum testi** → GitHub Release'e **sadece `MuslimStudio-Setup-<sürüm>.exe`** |
 | **workflow_dispatch** (elle) | Aynı hat; Setup exe **artifact** olarak yüklenir (Release oluşmaz) |
 
 Akış: `windows-latest` + Python 3.11 → `pytest -m "not slow"` → sürüm = tag kontrolü →
@@ -495,9 +495,9 @@ aynı şekilde test et → kaldırıcıyı sessiz çalıştır → temizlendiği
 Yeni sürüm çıkarmak için (sürüm numarası iki yerde aynı olmalı):
 
 ```bat
-REM muslim_studio/__init__.py içinde APP_VERSION = "1.3.0"
-git tag v1.3.0
-git push origin v1.3.0
+REM muslim_studio/__init__.py içinde APP_VERSION = "1.3.1"
+git tag v1.3.1
+git push origin v1.3.1
 ```
 
 CI, `APP_VERSION` ile tag'i karşılaştırır; uyuşmazsa erken hata verir.
@@ -518,10 +518,10 @@ REM 1) PyInstaller paketi
 build_windows.bat /ci
 
 REM 2) Kurulum (Inno Setup 6 kurulu olmalı: https://jrsoftware.org/isdl.php)
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.3.0 installer\MuslimStudio.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=1.3.1 installer\MuslimStudio.iss
 ```
 
-Çıktı: `installer\out\MuslimStudio-Setup-1.3.0.exe`
+Çıktı: `installer\out\MuslimStudio-Setup-1.3.1.exe`
 
 Kurulum betiği (`installer/MuslimStudio.iss`) özellikleri: yönetici izni gerekmez
 (`PrivilegesRequired=lowest`), varsayılan klasör `{localappdata}\Programs\MuslimStudio`,
@@ -683,6 +683,70 @@ v1.2.0'da eklenen testler (`tests/test_v120.py`, **ağ kullanmaz** — sahte otu
 * **Anahtarlar** (`keys`): çoklu anahtar gidiş-dönüşü, **maskeleme**, sıralama
   (yukarı/aşağı), kota → **soğuma** ve sıradaki anahtara geçiş, tek anahtarlı eski
   ayarın **taşınması**.
+
+### v1.3.1 — seslendirme düzeltmesi, toplu anahtarlar, daha iyi müzik
+
+Bildirilen **dört hatanın** tamamı giderildi; hepsi için test eklendi.
+
+**1. Müzik "Kullan (kütüphaneye indir)" çökmesi**
+
+`TypeError: native Qt signal instance 'request_music_use' is not callable` —
+sinyal `.emit()` yerine doğrudan çağrılıyordu. Tüm kod tarandı, kalıcı koruma
+eklendi:
+
+* `tests/test_ui_smoke.py` — CI'da **her sekme** açılır ve görünür **tüm**
+  düğmelere programatik tıklanır; slot içindeki tek bir yakalanmamış istisna bile
+  testi düşürür (Qt slotları hatayı yutar → `sys.excepthook` kancası kullanılır).
+* AST testi: `Signal` olarak tanımlı her özniteliğin doğrudan çağrılması hata.
+
+**2. Seslendirme: HTTP 400 `Unknown name 'response_format'`**
+
+İstek gövdesine `generateContent` şemasında **olmayan** alanlar ekleniyordu.
+Gövde artık belgelenmiş şemayla **birebir**:
+
+| Alan | Değer |
+|---|---|
+| `contents[0].parts[0].text` | Metin (birebir okunur) |
+| `generationConfig.responseModalities` | `["AUDIO"]` |
+| `generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` | `Fola` |
+
+* `response_format` (Interactions API'ye ait) ve üst düzey `speech_metadata`
+  kaldırıldı; mime türü **istenmez**, varsayılan çıktı **WAV (RIFF)**.
+* `validate_payload()` şema dışı alan varsa isteği **göndermez**.
+* 400'de hata gövdesinin **tamamı** gösterilir ve loglanır: `status`, `message`
+  ve `error.details[].fieldViolations` (reddedilen alanlar adıyla listelenir).
+  API anahtarı hata metinlerinde ve loglarda **maskelenir**.
+* Testler gönderilen JSON anahtarlarını izinli küme ile karşılaştırır
+  (`:generateContent` ve `GET /v1beta/voices` için).
+
+**3. Ayarlar → toplu Gemini anahtarı ekleme**
+
+* Çok satırlı **"Toplu ekle"** kutusu; satır sonu / virgül / noktalı virgül /
+  boşlukla ayırır, kırpar, boşları atar, tekrarları atar.
+* 20 karakterden kısa anahtarlar **geçersiz** sayılır (ön ek kısıtı yok);
+  özet: **"9 eklendi, 1 tekrar, 0 geçersiz"**, geçersizler **maskeli** gösterilir.
+* Etiketler otomatik: `Anahtar 1, Anahtar 2…` (mevcutların ardından devam).
+* "Tümünü test et" arka planda çalışır; ekleme düğmesini bloklamaz.
+* Anahtarlar arayüzde maskelenir, tam metin yalnızca yerel `config.json`'dadır;
+  **log/hata mesajına sızmadığı** testle doğrulanır.
+* Kaydet/İptal düğmeleri her zaman görünür (CI regresyon testi).
+
+**4. Müzik arama kalitesi**
+
+* **Elenen** sonuçlar (başlık/etiket/açıklama): ezan, adhan, azan, call to
+  prayer, konuşma/ders/sohbet/vaaz/podcast/röportaj, kıraat/Kur'an/dua,
+  vokal/ses/şarkı/neşid/ilahi, sfx/ses efekti, zamanlayıcı/alarm.
+* **Süre:** 30 sn altı ve süresi **bilinmeyen (0:00)** sonuçlar elenir;
+  30 sn–15 dk tercih edilir, kısa dosyalar döngüyle uzatılır.
+* **Sorgu önceliği:** ney, sufi, ambient, meditation, oud, handpan, drone,
+  "middle eastern instrumental", "spiritual instrumental".
+* **Sıralama:** lisans (CC0/PD önce) → alaka → süre uygunluğu. Lisans süzgeci
+  korunur: CC0, kamu malı, CC-BY; **NC/ND yok**.
+
+**Ayrıca:** duman testinin bulduğu iki gerçek hata düzeltildi — önizleme
+önbelleği temizliği Windows'ta kilitli `.part.mp4` dosyasında çöküyordu ve
+"Günlükleri aç" düğmesi `TypeError: 'WindowsPath' object is not callable` ile
+başarısız oluyordu.
 
 ### v1.3.0 — anlık önizleme, sesle dinleme, tuvalde yazı düzenleme
 

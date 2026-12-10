@@ -5,8 +5,9 @@ Neden bu modül ayrı?
 Resmî belge (Gemini 3.8 TTS) iki şeyi değiştirdi:
 
 1. **Metin birebir okunur.** "Yavaş ve derin oku" gibi yönergeler artık metne
-   yazılmaz; ``speech_metadata`` içindeki ``style`` alanına konur. Metne
-   yazılan yönerge sesli okunur (istenmeyen davranış).
+   yazılmaz; ``generateContent`` stil alanını **desteklemez**, bu yüzden
+   stil sessizce yok sayılır (``speech_metadata`` Interactions API'ye aittir).
+   Metne yazılan yönerge sesli okunur (istenmeyen davranış).
 2. **Unary yanıt varsayılan olarak WAV'dır** (``audio/wav``, 24 kHz, mono,
    16-bit PCM). Eski modeller başlıksız PCM (``audio/l16``) döndürüyordu;
    WAV'ı tekrar sarmalamak bozuk dosya üretir.
@@ -14,7 +15,8 @@ Resmî belge (Gemini 3.8 TTS) iki şeyi değiştirdi:
 Bu yüzden:
 
 * Tek istek, tüm metin (parçalama yok → ses kimliği tutarlı).
-* ``response_format`` açıkça ``audio/wav`` istenir; yine de gelen baytlar
+* Mime türü **istenmez** (``response_format`` generateContent'te geçersizdir);
+  varsayılan çıktı WAV'dır; gelen baytlar
   doğrulanır — RIFF başlığı yoksa 24 kHz PCM olarak sarmalanır (savunmacı).
 * Ses listesi ``GET /v1beta/voices`` ile çekilir, "Fola" **büyük/küçük harf
   duyarsız** aranır. Bulunursa varsayılan olur; bulunamazsa kullanıcı uyarılır
@@ -28,12 +30,16 @@ import base64
 import hashlib
 import io
 import json
+import logging
+import re
 import struct
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
+
+_log = logging.getLogger(__name__)
 
 from ..config import cache_dir
 from .narration_model import TTS_MODEL, TTS_VOICE, VOICE_SEARCH
@@ -58,9 +64,6 @@ def _urls() -> tuple[str, str]:
     taşıma katmanında (gerçek HTTP) sahte bir sunucuya yönlendirebilsin.
     """
     return _join(API_ROOT, "/voices"), _join(API_ROOT, f"/models/{TTS_MODEL}")
-
-#: Unary yanıt WAV'dır; yine de açıkça istenir.
-RESPONSE_FORMAT = {"type": "audio", "mime_type": "audio/wav", "sample_rate": 24000}
 
 #: Fallback örnekleme hızı (RIFF başlığı olmayan yanıtlar için)
 PCM_FALLBACK_RATE = 24000
@@ -256,6 +259,93 @@ def parse_voices(payload: object) -> list[VoiceInfo]:
     return voices
 
 
+def field_violations(payload: object) -> list[str]:
+    """``error.details[].fieldViolations[].field`` yollarını toplar."""
+    found: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "fieldViolations" and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict) and isinstance(item.get("field"), str):
+                            name = item["field"]
+                            if name and name not in found:
+                                found.append(name)
+                elif isinstance(value, (dict, list)):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return found
+
+
+def error_body_text(payload: object) -> str:
+    """Hata gövdesini **tüm** satırlarıyla düz metne çevirir.
+
+    Kısaltma **yok**: kullanıcı 400'ün sebebini tek bakışta görebilsin. Mesaj,
+    tür ve alan ihlalleri alt alta yazılır; JSON çözülemezse ham gövde döner.
+    """
+    if payload is None:
+        return ""
+    if isinstance(payload, str):
+        return payload.strip()
+    lines: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            message = node.get("message")
+            status = node.get("status")
+            code = node.get("code")
+            head = ""
+            if code not in (None, ""):
+                head = f"[{code}]"
+            if isinstance(status, str) and status:
+                head = f"{head} {status}".strip()
+            if isinstance(message, str) and message.strip():
+                lines.append(f"{head} {message.strip()}".strip())
+            elif head:
+                lines.append(head)
+            for key, value in node.items():
+                if key in ("message", "code", "status"):
+                    continue
+                if key == "fieldViolations" and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict):
+                            field = item.get("field") or "?"
+                            desc = item.get("description") or ""
+                            lines.append(f"  alan: {field} → {desc}".rstrip(" →"))
+                elif isinstance(value, (dict, list)):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    # Yinelenenleri at, sırayı koru.
+    seen: set[str] = set()
+    unique = [ln for ln in lines if not (ln in seen or seen.add(ln))]
+    if not unique:
+        try:
+            return json.dumps(payload, ensure_ascii=False, indent=2)
+        except (TypeError, ValueError):
+            return str(payload)
+    return "\n".join(unique)
+
+
+def redact_secrets(text: str) -> str:
+    """API anahtarlarını metinden **tamamen** siler (log/hata sızıntısı yok)."""
+    return re.sub(r"AIza[0-9A-Za-z_\-]{10,}", "[anahtar gizlendi]", text or "")
+
+
+def _log_error(status: int, payload: object) -> None:
+    """400/429 gövdesini **tüm** satırlarıyla loglar; anahtarlar maskelenir."""
+    body = redact_secrets(error_body_text(payload))
+    _log.warning("Gemini TTS HTTP %s\n%s", status, body)
+
+
 def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
     """Hata gövdesini yorumlar → (Türkçe mesaj, tür, zero_limit)."""
     detail = ""
@@ -282,6 +372,7 @@ def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
                 walk(item)
 
     walk(payload)
+    detail = redact_secrets(detail)
     lowered = f"{quota_id} {detail}".lower()
     # "limit: 0" → model bu anahtarda **kapalı** (günlük limit 0)
     if limit is None and ("limit: 0" in lowered or "limit 0" in lowered):
@@ -306,7 +397,26 @@ def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
         if detail:
             message += f"\nSunucu: {detail[:300]}"
         return message, kind, zero
-    if status in (400, 401, 403):
+    if status == 400:
+        # 400 = istemci hatası. Anahtar sorunu ise **auth** (kullanıcı anahtarı
+        # düzeltmeli); şema/parametre sorunu ise **bad_request** (bizim hatamız,
+        # 429 değil → "seslendirme yapılmadı" dışında bir mesaj).
+        if "api key not valid" in lowered or "api_key_invalid" in lowered:
+            return (redact_secrets(
+                "Gemini API anahtarı geçersiz (HTTP 400). Ayarlar → API "
+                "Anahtarları bölümünden anahtarı kontrol edin → "
+                "seslendirme yapılmadı.\n"
+                + (redact_secrets(error_body_text(payload)) or "(gövde boş)")),
+                "auth", False)
+        # Şema/parametre hatası: **tüm** hata gövdesi gösterilir; reddedilen
+        # alanlar (``fieldViolations``) listelenir.
+        fields = field_violations(payload)
+        lines = ["Gemini TTS isteği reddedildi (HTTP 400) → seslendirme yapılmadı."]
+        if fields:
+            lines.append("Reddedilen alanlar: " + ", ".join(fields))
+        lines.append(redact_secrets(error_body_text(payload)) or "(gövde boş)")
+        return "\n".join(lines), "bad_request", False
+    if status in (401, 403):
         # 400 çoğunlukla "API key not valid"; 403 ise yetki/permission.
         auth_hint = ("api key" in lowered or "api_key" in lowered or "permission" in lowered
                      or status in (401, 403))
@@ -324,6 +434,91 @@ def parse_error(payload: object, status: int) -> tuple[str, str, bool]:
                 + detail[:300], "server", False)
     return (f"Gemini TTS hatası (HTTP {status}) → seslendirme yapılmadı.\n"
             + detail[:300], "other", False)
+
+
+# --------------------------------------------------------------------------- #
+# İstek gövdesi: generateContent şeması (izinli alanlar)
+# --------------------------------------------------------------------------- #
+#: ``models/<model>:generateContent`` gövdesinde **izinli** alanlar.
+#: Şema dışı bir alan gönderilirse API ``Unknown name "<alan>"`` ile 400 döner;
+#: bu yüzden gövde bu kümeye karşı test edilir.
+TT_ALLOWED_TOP_LEVEL = frozenset({
+    "contents", "generationConfig", "safetySettings", "systemInstruction", "tools",
+})
+TT_ALLOWED_GENERATION = frozenset({
+    "responseModalities", "speechConfig", "temperature", "topP", "topK",
+    "maxOutputTokens", "candidateCount", "stopSequences", "seed",
+    "presencePenalty", "frequencyPenalty", "thinkingConfig", "mediaResolution",
+})
+TT_ALLOWED_CONTENT = frozenset({"role", "parts"})
+TT_ALLOWED_PART = frozenset({"text", "inlineData", "fileData", "functionCall",
+                             "functionResponse"})
+TT_ALLOWED_SPEECH = frozenset({"voiceConfig", "languageCode", "multiSpeakerVoiceConfig"})
+TT_ALLOWED_VOICE = frozenset({"prebuiltVoiceConfig", "customVoiceConfig"})
+TT_ALLOWED_PREBUILT_VOICE = frozenset({"voiceName"})
+
+
+def build_tts_payload(text: str, *, voice: str = TTS_VOICE, style: str = "") -> dict:
+    """``generateContent`` gövdesini **şemaya birebir** kurar.
+
+    v1.3.0 hatası: gövdeye üst düzeyde ``response_format`` ve ``speech_metadata``
+    alanları ekleniyordu. ``response_format`` **Interactions API**'ye aittir;
+    ``generateContent`` bunları tanımaz → ``HTTP 400 Unknown name
+    "response_format"``. Stil alanı da desteklenmediği için gönderilmez.
+
+    Ses seçimi **yalnızca** ``generationConfig.speechConfig.voiceConfig``
+    içindedir; başka sese sessizce geçilmez. Yanıt modalitesi
+    ``responseModalities: ["AUDIO"]``. Varsayılan çıktı **WAV (RIFF)** olduğu
+    için mime türü ayrıca istenmez.
+    """
+    # Not: ``speech_metadata`` / ``style`` yalnızca **Interactions API**'de var.
+    # ``generateContent`` bunu tanımadığı için stil alanı gövdeye **konmaz**
+    # (parametre geriye dönük uyumluluk için duruyor).
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {
+            # Yanıt modalitesi: ses. Varsayılan çıktı WAV (RIFF); mime istenmez.
+            "responseModalities": ["AUDIO"],
+            # Ses seçimi *yalnızca* burada; başka sese sessizce geçilmez.
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice or TTS_VOICE},
+                },
+            },
+        },
+    }
+    return body
+
+
+def validate_payload(body: dict) -> list[str]:
+    """Gövdedeki **şema dışı** alanları döndürür (boş = geçerli).
+
+    Testler bunu kullanır; üretim kodunda da savunma olarak çağrılır (hata
+    varsa istek gönderilmez, anlaşılır mesaj verilir).
+    """
+    problems: list[str] = []
+
+    def check(node: dict, allowed: frozenset, where: str) -> None:
+        if not isinstance(node, dict):
+            return
+        for key in node:
+            if key not in allowed:
+                problems.append(f"{where}.{key}")
+
+    check(body, TT_ALLOWED_TOP_LEVEL, "body")
+    check(body.get("generationConfig", {}), TT_ALLOWED_GENERATION,
+          "generationConfig")
+    for content in body.get("contents", []) or []:
+        check(content, TT_ALLOWED_CONTENT, "contents[]")
+        for part in (content or {}).get("parts", []) or []:
+            check(part, TT_ALLOWED_PART, "parts[]")
+    speech = (body.get("generationConfig", {}) or {}).get("speechConfig", {}) or {}
+    check(speech, TT_ALLOWED_SPEECH, "speechConfig")
+    voice_cfg = speech.get("voiceConfig", {}) or {}
+    check(voice_cfg, TT_ALLOWED_VOICE, "voiceConfig")
+    check(voice_cfg.get("prebuiltVoiceConfig", {}) or {}, TT_ALLOWED_PREBUILT_VOICE,
+          "prebuiltVoiceConfig")
+    return problems
 
 
 # --------------------------------------------------------------------------- #
@@ -361,7 +556,9 @@ class GeminiTtsClient:
                 f"Ses listesi alınamadı ({exc.__class__.__name__}) → seslendirme yapılmadı.",
                 kind="network") from None
         if resp.status_code != 200:
-            message, kind, zero = parse_error(_json(resp), resp.status_code)
+            payload = _json(resp)
+            _log_error(resp.status_code, payload)
+            message, kind, zero = parse_error(payload, resp.status_code)
             raise NarrationError(message, kind=kind, zero_limit=zero)
         return parse_voices(_json(resp))
 
@@ -382,28 +579,19 @@ class GeminiTtsClient:
                    style: str = "") -> tuple[bytes, str]:
         """Metni seslendirir → (WAV baytları, kullanılan ses).
 
-        Tek istek; ``speech_metadata`` ile stil, metin birebir okunur.
+        Tek istek; metin birebir okunur. Stil şemada yeri olmadığı için
+        gönderilmez.
         """
         self._require_key()
         if not (text or "").strip():
             raise NarrationError("Seslendirilecek metin boş.", kind="input")
-        part: dict = {"text": text}
-        # Stil metne **yazılmaz**: ``speech_metadata`` sözdizimi gereği istek
-        # gövdesinin üst düzeyinde taşınır (spoken text birebir okunur).
-        metadata: dict = {"speaker": voice or TTS_VOICE}
-        if (style or "").strip():
-            metadata["style"] = style.strip()
-        body = {
-            "contents": [{"role": "user", "parts": [part]}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                # Ses seçimi *yalnızca* burada; başka sese sessizce geçilmez.
-                "speechConfig": {"voiceConfig": {
-                    "prebuiltVoiceConfig": {"voiceName": voice or TTS_VOICE}}},
-            },
-            "response_format": dict(RESPONSE_FORMAT),
-            "speech_metadata": metadata,
-        }
+        body = build_tts_payload(text, voice=voice or TTS_VOICE, style=style)
+        # Savunma: şema dışı alan varsa isteği **gönderme** (API 400 dönerdi).
+        invalid = validate_payload(body)
+        if invalid:
+            raise NarrationError(
+                "Gemini TTS istek gövdesi şema dışı alan içeriyor: "
+                + ", ".join(invalid) + " → seslendirme yapılmadı.", kind="schema")
         try:
             _voices, model_path = _urls()
             resp = self.session.post(model_path + ":generateContent",
@@ -419,7 +607,9 @@ class GeminiTtsClient:
                 f"Gemini TTS bağlantı hatası ({exc.__class__.__name__}) → "
                 "seslendirme yapılmadı.", kind="network") from None
         if resp.status_code != 200:
-            message, kind, zero = parse_error(_json(resp), resp.status_code)
+            payload = _json(resp)
+            _log_error(resp.status_code, payload)
+            message, kind, zero = parse_error(payload, resp.status_code)
             raise NarrationError(
                 message, kind="quota" if kind in ("quota", "zero_limit", "daily", "rate")
                 else kind, quota_kind=kind, zero_limit=zero)
@@ -562,7 +752,8 @@ __all__ = [
     "API_ROOT", "TTS_MODEL", "TTS_VOICE", "MODEL_PATH", "VOICES_URL",
     "NarrationError", "NarrationUnavailable", "VoiceInfo", "TtsResult",
     "GeminiTtsClient", "extract_audio_bytes", "is_wav", "wrap_pcm_as_wav",
-    "parse_voices", "parse_error", "find_voice", "voice_matches", "wav_info",
+    "parse_voices", "parse_error", "field_violations", "error_body_text",
+    "redact_secrets", "build_tts_payload", "validate_payload", "find_voice", "voice_matches", "wav_info",
     "cache_key", "cache_path", "load_cached", "store_cached", "synthesize_to_cache",
     "wav_duration", "read_wav_mono", "write_wav_mono", "probe_wav_header",
 ]

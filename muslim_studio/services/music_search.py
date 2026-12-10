@@ -41,12 +41,45 @@ OPENVERSE_URL = "https://api.openverse.org/v1/audio/"
 FREESOUND_URL = "https://freesound.org/apiv2/search/text/"
 USER_AGENT = "MuslimStudio/1.2 (royalty-free music search)"
 
-#: Varsayılan arama sorguları (kullanıcı isteğiyle birebir)
+#: Varsayılan arama sorguları — **öncelik sırası** (kullanıcı isteği):
+#: önce enstrümantal/tasavvufi tınılar, sonra genel ambiyans.
 DEFAULT_QUERIES = (
-    "sufi", "ney", "oud", "ambient islamic", "meditation", "middle eastern", "spiritual",
+    "ney",
+    "sufi",
+    "ambient",
+    "meditation",
+    "oud",
+    "handpan",
+    "drone",
+    "middle eastern instrumental",
+    "spiritual instrumental",
 )
-#: Bu sözcükler varsa sonuç elenir (vokal içeren parçalar)
-VOCAL_HINTS = ("vocal", "voice", "chant", "sözlü", "lyrics", "song", "a cappella")
+
+#: Elenen sonuç sözcükleri (başlık / etiket / açıklama içinde geçerse).
+#: Kullanıcı isteğiyle birebir; **vokal, konuşma, ezan, ilahi, ders** vb. istenmez.
+EXCLUDED_TERMS = (
+    # ezan / ibadet çağrısı
+    "call to prayer", "adhan", "azan", "ezan", "salah", "salat",
+    # konuşma / ders / sohbet
+    "speaking", "speech", "talk", "lecture", "sermon", "interview", "podcast",
+    "sohbet", "vaaz", "konuşma",
+    # kıraat / Kur'an
+    "recitation", "quran", "quraan", "tilawat", "dua", "dua'",
+    # vokal müzik
+    "vocal", "voice", "chant", "singing", "song", "lyrics", "a cappella",
+    "nasheed", "ilahi", "sözlü",
+    # ses efekti / zamanlayıcı
+    "sfx", "sound effect", "timer", "alarm", "buzzer",
+)
+#: Geriye dönük ad (eski testler/çağrılar): aynı liste.
+VOCAL_HINTS = EXCLUDED_TERMS
+
+#: Süre süzgeci (saniye): 30 sn altı ve süresi **bilinmeyen** parçalar elenir.
+MIN_DURATION = 30.0
+#: Tercih edilen üst sınır: 15 dk üstü elenmez ama geriye düşer.
+PREFERRED_MAX_DURATION = 15 * 60.0
+#: Amaçlanan döngü uzunluğu (sıralamada ideal süre)
+IDEAL_LOOP_SECONDS = 90.0
 #: İzinli lisans kodları (Openverse biçimi)
 ALLOWED_LICENSES = ("cc0", "pdm", "by")
 #: Yasak lisans kodları (NC/ND ve "sampling plus" gibi)
@@ -169,10 +202,99 @@ def license_is_allowed(license_code: str, license_url: str = "") -> bool:
     return normalize_license(license_code) in ALLOWED_LICENSES
 
 
+def _haystack(title: str, tags: list | None = None, description: str = "") -> str:
+    """Arama/eleme için normalize edilmiş metin: başlık + etiket + açıklama."""
+    parts = [title or "", description or ""] + [str(tag or "") for tag in (tags or [])]
+    text = " ".join(parts).lower()
+    # Tire/alt çizgi/noktalama sözcükleri bölmesin: "sound-effect" → "sound effect"
+    text = re.sub(r"[-_/|]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return f" {text} "
+
+
+def matches_excluded(text: str) -> str:
+    """Yasak sözcüklerden **eşleşeni** döndürür (yoksa boş)."""
+    haystack = _haystack(text)
+    for term in EXCLUDED_TERMS:
+        needle = f" {term} "
+        if needle in haystack or (len(term) > 3 and f"{term}s " in haystack):
+            return term
+    return ""
+
+
+def is_excluded(title: str, tags: list | None = None, description: str = "") -> bool:
+    return bool(matches_excluded(_haystack(title, tags, description)))
+
+
 def looks_instrumental(title: str, genres: list | None = None) -> bool:
-    """Vokal ipucu varsa eleme (başlık/etiket)."""
-    haystack = " ".join([title or "", " ".join(genres or [])]).lower()
-    return not any(hint in haystack for hint in VOCAL_HINTS)
+    """Vokal/konuşma ipucu yoksa ``True`` (başlık + etiket)."""
+    return not is_excluded(title, genres)
+
+
+def duration_ok(duration: float) -> bool:
+    """30 sn altı **ve** süresi bilinmeyen (0:00) parçalar kabul edilmez."""
+    return duration >= MIN_DURATION
+
+
+def relevance_score(result: "AudioResult", query: str = "") -> float:
+    """Sorgu alaka puanı (0–1): başlık/etiket eşleşmesi + enstrüman ipuçları."""
+    text = _haystack(result.title, result.genres)
+    score = 0.0
+    words = [w for w in re.split(r"\s+", (query or "").lower()) if len(w) > 2]
+    for word in words:
+        if f" {word} " in text or f" {word}s " in text:
+            score += 0.5
+    # Enstrümantal/tasavvufi ipuçları ek puan (sıralamada öne çıkar)
+    for hint in ("ney", "oud", "sufi", "handpan", "drone", "ambient", "meditation",
+                 "instrumental", "spiritual"):
+        if f" {hint} " in text or f" {hint}s " in text:
+            score += 0.25
+    return min(score, 2.0)
+
+
+def duration_score(duration: float) -> float:
+    """Süre tercihi: 30 sn–15 dk **tam** puan; döngü için ~90 sn ideal.
+
+    15 dk üstü elenmez ama puanı düşer (uzun parçalar kesmek gerekir).
+    """
+    if duration < MIN_DURATION:
+        return 0.0
+    if duration > PREFERRED_MAX_DURATION:
+        return 0.2
+    # 90 sn civarı en iyi; 30 sn ve 15 dk uçlarında daha düşük.
+    span = max(duration - IDEAL_LOOP_SECONDS, 0.0) if duration > IDEAL_LOOP_SECONDS \
+        else max(IDEAL_LOOP_SECONDS - duration, 0.0)
+    return max(0.4, 1.0 - span / PREFERRED_MAX_DURATION)
+
+
+def filter_result(item: "AudioResult") -> bool:
+    """Sonuç **tutulmalı** mı? (eleme sözcükleri, süre, lisans)"""
+    if not license_is_allowed(item.license, item.license_url):
+        return False
+    if is_excluded(item.title, item.genres):
+        return False
+    return duration_ok(item.duration)
+
+
+def filter_results(results: list["AudioResult"]) -> list["AudioResult"]:
+    """Sağlayıcıdan gelen her şeyi tek yerden geçirir (savunmalı)."""
+    return [item for item in results if filter_result(item)]
+
+
+def rank_results(results: list["AudioResult"], query: str = "") -> list["AudioResult"]:
+    """Alaka + süre + lisans sırasına göre **kararlı** sıralama.
+
+    Lisans önce (CC0/PD atıf gerektirmez), sonra alaka, sonra süre uygunluğu.
+    """
+    order = {"cc0": 0, "pdm": 0, "by": 1}
+
+    def key(item: "AudioResult") -> tuple:
+        return (order.get(item.license, 2),
+                -relevance_score(item, query),
+                -duration_score(item.duration),
+                item.title.lower())
+
+    return sorted(results, key=key)
 
 
 def _seconds(value) -> float:
@@ -211,14 +333,25 @@ def parse_openverse(payload: object) -> list[AudioResult]:
         if isinstance(genres, str):
             genres = [genres]
         genres = [str(g) for g in genres if g]
-        if not looks_instrumental(title, genres + [str(item.get("tags") or "")]):
+        description = str(item.get("description") or "")
+        raw_tags = item.get("tags")
+        if isinstance(raw_tags, list):
+            tag_names = [str(t.get("name") if isinstance(t, dict) else t)
+                         for t in raw_tags]
+        else:
+            tag_names = [str(raw_tags or "")]
+        duration = _seconds(item.get("duration"))
+        # Eleme: konuşma/ezan/vokal/ses efekti + 30 sn altı ya da süresi bilinmeyen
+        if is_excluded(title, genres + tag_names, description):
+            continue
+        if not duration_ok(duration):
             continue
         results.append(AudioResult(
             source="openverse",
             id=str(item.get("id") or ""),
             title=title,
             artist=str(item.get("creator") or "").strip(),
-            duration=_seconds(item.get("duration")),
+            duration=duration,
             license=code,
             license_version=str(item.get("license_version") or ""),
             license_url=license_url,
@@ -261,14 +394,23 @@ def parse_freesound(payload: object) -> list[AudioResult]:
         if not audio_url:
             continue
         title = str(item.get("name") or "").strip()
-        if not looks_instrumental(title):
+        tags = item.get("tags") or []
+        if isinstance(tags, str):
+            tags = [tags]
+        tag_names = [str(t) for t in tags if t]
+        description = str(item.get("description") or "")
+        duration = _seconds(item.get("duration"))
+        # Eleme: konuşma/ezan/vokal/ses efekti + 30 sn altı ya da süresi bilinmeyen
+        if is_excluded(title, tag_names, description):
+            continue
+        if not duration_ok(duration):
             continue
         results.append(AudioResult(
             source="freesound",
             id=str(item.get("id") or ""),
             title=title,
             artist=str(item.get("username") or "").strip(),
-            duration=_seconds(item.get("duration")),
+            duration=duration,
             license=code,
             license_version="4.0" if code == "by" else "",
             license_url=("https://creativecommons.org/publicdomain/zero/1.0/" if code == "cc0"
@@ -329,7 +471,7 @@ def search_freesound(query: str, api_key: str, *, limit: int = 12,
     params = {
         "query": query,
         "token": api_key.strip(),
-        "fields": "id,name,username,duration,license,previews,filesize",
+        "fields": "id,name,username,duration,license,previews,filesize,tags,description",
         "page_size": max(1, min(50, limit)),
         "filter": 'license:("Creative Commons 0" OR "Attribution")',
     }
@@ -394,10 +536,15 @@ def search_all(queries: tuple | list = DEFAULT_QUERIES, *, freesound_key: str = 
         raise MusicSearchError(
             "Telifsiz müzik bulunamadı (ağ yok ya da uygun lisanslı sonuç yok). "
             "Yerleşik üretici kullanılabilir.", kind="empty")
-    # Sıralama: CC0/kamu malı önce (atıf gerekmez), sonra süreye göre
-    order = {"cc0": 0, "pdm": 0, "by": 1}
-    results.sort(key=lambda r: (order.get(r.license, 2), abs(r.duration - 30.0)))
-    return results[:limit], warnings
+    # Sıralama: lisans (CC0/PD önce) → **alaka** → **süre uygunluğu**.
+    # Kısa parçalar döngüyle uzatılır; uzun parçalar kesilir.
+    kept = filter_results(results)
+    if not kept:
+        raise MusicSearchError(
+            "Telifsiz müzik bulunamadı (yalnızca konuşma/ezan/kısa sonuçlar geldi). "
+            "Yerleşik üretici kullanılabilir.", kind="empty")
+    ranked = rank_results(kept, " ".join(queries) if isinstance(queries, (list, tuple)) else "")
+    return ranked[:limit], warnings
 
 
 # --------------------------------------------------------------------------- #

@@ -133,3 +133,41 @@ Yöntem:
   NOTES'ta). Yerel: kare 9,4 ms, yazı düzenlemesi 41 ms / uçtan uca 83 ms.
 - `APP_VERSION = "1.3.0"`, README indirme bağlantısı + v1.3.0 bölümü;
   v1.2.1 notları katlanabilir "önceki sürüm" altına alındı.
+
+## v1.3.0 YAYINLANDI (tamam)
+- PR #28 (özellikler) + #29 (gecikme bütçesi) + #30 (rozet imzası, debounce testi)
+  main'e birleştirildi.
+- Release workflow run 48215881089 → **success**; tek asset:
+  `MuslimStudio-Setup-1.3.0.exe` (114.294.663 B).
+- Release "Latest", doğrudan link:
+  https://github.com/buraksungr/muslim/releases/latest/download/MuslimStudio-Setup-1.3.0.exe
+- Bu turda düzeltilen gerçek hatalar (CI yakaladı):
+  1. `narration_text(spec)` → fonksiyon (title, subtitle, body) bekliyor (pencere açılışında çökme).
+  2. `_glyph_masks` önizleme yolunda ölçekli çizim (IoU 1.0000 doğrulandı).
+  3. `_masked` maske genişliği 1 px taşması (broadcast hatası).
+  4. Boş tıklamada gereksiz block_changed sinyali.
+- CI kararlılığı: donanım toleransı (`tests/_budget.py`) + enjekte saatli debounce testleri.
+
+# v1.3.1 — çalışma notları
+
+## Yapıldı (tamam)
+- [x] 1. Müzik "Kullan" çökmesi: `request_music_use.emit()`; `tests/test_signal_usage.py`
+  (AST) + CI duman testi (`tests/test_ui_smoke.py`): her sekmede görünür tüm
+  düğmelere tıkla, slot istisnalarını `sys.excepthook` ile yakala.
+- [x] 2. TTS HTTP 400: gövde `generateContent` şemasına birebir uyduruldu
+  (`response_format` + üst düzey `speech_metadata` kaldırıldı, mime istenmez,
+  varsayılan WAV). `validate_payload()` şema dışı alanı engeller. 400'de tüm
+  gövde + `fieldViolations` gösterilir/loglanır; anahtar maskelenir.
+  `tests/test_tts_payload_schema.py` (23 test).
+- [x] 3. Toplu Gemini anahtarı ekleme (çok satırlı kutu, özet, maskeli geçersiz
+  raporu, otomatik etiketler, `tests/test_keys_bulk.py` 20 test).
+- [x] 4. Müzik arama kalitesi (eleme listesi, 30 sn/0:00 süzgeci, sorgu önceliği,
+  lisans → alaka → süre sıralaması, `tests/test_music_quality.py`).
+- [x] Duman testinin bulduğu ek hatalar: `.part.mp4` silme (Windows
+  PermissionError), `current_log_path()` TypeError.
+- [x] Sürüm 1.3.1: `APP_VERSION`, README (indirme linki + v1.3.1 bölümü),
+  `installer/MuslimStudio.iss` varsayılanı.
+
+## Kaldı
+- [ ] CI yeşil → PR → main → tag `v1.3.1` → release workflow yeşil →
+      yalnızca `MuslimStudio-Setup-1.3.1.exe`.
