@@ -280,3 +280,79 @@ __all__ = [
     "ApiKey", "STATUS_LABELS", "load_keys", "save_keys", "apply_status",
     "active_key", "move", "mask", "cooldown_for", "KeyRotator", "RotationOutcome",
 ]
+
+
+# --------------------------------------------------------------------------- #
+# Toplu ekleme (çok satırlı kutu)
+# --------------------------------------------------------------------------- #
+#: Bir anahtarın kabul edilmesi için gereken en kısa uzunluk.
+MIN_KEY_LENGTH = 20
+
+
+@dataclass
+class BulkResult:
+    """Toplu ekleme özeti: eklendi / tekrar / geçersiz."""
+
+    added: list[ApiKey] = field(default_factory=list)
+    duplicates: list[str] = field(default_factory=list)
+    invalid: list[tuple[str, str]] = field(default_factory=list)   # (kırpılmış, sebep)
+
+    @property
+    def summary(self) -> str:
+        return (f"{len(self.added)} eklendi, {len(self.duplicates)} tekrar, "
+                f"{len(self.invalid)} geçersiz")
+
+    def invalid_note(self) -> str:
+        """Geçersizlerin **maskeli** listesi (tam anahtar gösterilmez)."""
+        if not self.invalid:
+            return ""
+        parts = [f"{mask(key) or '(boş)'} ({reason})" for key, reason in self.invalid]
+        return "Geçersiz: " + ", ".join(parts)
+
+
+def split_keys(text: str) -> list[str]:
+    """Metni anahtarlara böler: satır sonu, virgül, noktalı virgül, boşluk.
+
+    Boş parçalar atılır. Sıra korunur (öncelik = yazılma sırası).
+    """
+    import re
+
+    return [piece for piece in re.split(r"[\s,;]+", text or "") if piece]
+
+
+def next_label(index: int) -> str:
+    """``Anahtar 1``, ``Anahtar 2`` … (var olanlardan sonra devam eder)."""
+    return f"Anahtar {index}"
+
+
+def add_bulk(text: str, existing: list[ApiKey]) -> BulkResult:
+    """Çok satırlı metinden anahtarları **sırayla** ekler.
+
+    * Bölme: satır sonu / virgül / noktalı virgül / boşluk.
+    * Kırpma, boşları atma, listeye **ve** kendi içinde tekrarları atma.
+    * 20 karakterden kısa veya **boşluk içeren** parçalar geçersiz sayılır
+      (boşluk kuralı bölme yüzünden pratikte tetiklenmez; yine de savunmalı).
+    * Ön ek kısıtı yok: ``AIza…`` olmayan anahtarlar da kabul edilir.
+    """
+    result = BulkResult()
+    seen = {entry.key for entry in existing if entry.key}
+    start = len(existing) + 1
+    for piece in split_keys(text):
+        key = piece.strip()
+        if not key:
+            continue
+        if key in seen:
+            result.duplicates.append(key)
+            continue
+        reason = ""
+        if len(key) < MIN_KEY_LENGTH:
+            reason = f"{MIN_KEY_LENGTH} karakterden kısa"
+        elif any(ch.isspace() for ch in key):
+            reason = "boşluk içeriyor"
+        if reason:
+            result.invalid.append((key, reason))
+            continue
+        entry = ApiKey(key=key, label=next_label(start + len(result.added)))
+        result.added.append(entry)
+        seen.add(key)
+    return result

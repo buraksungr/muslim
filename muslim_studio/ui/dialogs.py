@@ -150,6 +150,27 @@ class SettingsDialog(QDialog):
             op.clicked.connect(slot)
             key_ops.addWidget(op)
         gem_form.addRow(self._wrap(key_ops))
+        # --- Toplu ekleme: çok satırlı kutu (Ctrl+V doğrudan buraya) ------- #
+        self.bulk_edit = QPlainTextEdit()
+        self.bulk_edit.setPlaceholderText(
+            "Toplu ekle: her satıra bir anahtar (virgül/boşluk da ayırır). "
+            "Ctrl+V ile yapıştırın.")
+        self.bulk_edit.setMinimumHeight(74)
+        self.bulk_edit.setTabChangesFocus(True)
+        self.bulk_edit.setAccessibleName("Toplu anahtar kutusu")
+        gem_form.addRow("Toplu ekle:", self.bulk_edit)
+        bulk_row = QHBoxLayout()
+        bulk_row.setContentsMargins(0, 0, 0, 0)
+        self.bulk_add_btn = QPushButton("Toplu ekle")
+        self.bulk_add_btn.setToolTip("Kutudaki tüm anahtarları listeye ekler")
+        self.bulk_add_btn.clicked.connect(self._add_bulk_keys)
+        self.bulk_clear_btn = QPushButton("Kutuyu temizle")
+        self.bulk_clear_btn.clicked.connect(self._clear_bulk_box)
+        bulk_row.addWidget(self.bulk_add_btn)
+        bulk_row.addWidget(self.bulk_clear_btn)
+        bulk_row.addStretch(1)
+        gem_form.addRow(self._wrap(bulk_row))
+
         self.keys_status = QLabel("")
         self.keys_status.setProperty("role", "hint")
         self.keys_status.setWordWrap(True)
@@ -364,6 +385,34 @@ class SettingsDialog(QDialog):
         self.new_key_edit.clear()
         self.new_key_label.clear()
         self.keys_status.setText("Anahtar eklendi (kaydetmeyi unutmayın).")
+        self._refresh_keys_list()
+
+    def _clear_bulk_box(self) -> None:
+        self.bulk_edit.clear()
+        self.bulk_edit.setFocus()
+
+    def _add_bulk_keys(self) -> None:
+        """Çok satırlı kutudaki anahtarları **tek seferde** ekler.
+
+        Özet: "9 eklendi, 1 tekrar, 0 geçersiz". Anahtarlar maskelenir; tam
+        metin yalnızca yerel config dosyasına yazılır (log'a **asla**).
+        """
+        from ..services.keys import add_bulk, apply_status
+
+        result = add_bulk(self.bulk_edit.toPlainText(), self._gemini_keys)
+        for entry in result.added:
+            apply_status([entry], entry.key, "unknown")
+            self._gemini_keys.append(entry)
+        if result.added:
+            # Kutu yalnızca eklenecek bir şey kaldıysa temizlenir; geçersizler
+            # kullanıcının düzeltmesi için kutuda bırakılır.
+            self.bulk_edit.clear()
+        parts = [result.summary]
+        if result.invalid:
+            parts.append(result.invalid_note())
+        if not result.added and not result.invalid and not result.duplicates:
+            parts.append("Kutu boş — önce anahtarları yapıştırın.")
+        self.keys_status.setText(" · ".join(parts))
         self._refresh_keys_list()
 
     def _remove_key(self) -> None:

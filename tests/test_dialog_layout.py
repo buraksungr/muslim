@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QRect, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QScrollArea  # noqa: E402
 
 SCREENS = [(1366, 768), (1920, 1080)]
 SCALES = ["1", "1.25", "1.5"]
@@ -214,3 +214,45 @@ def test_settings_panel_scrolls(app, fake_screen):
     areas = panel.findChildren(QScrollArea)
     assert areas, "panel içeriği kaydırılabilir olmalı"
     panel.close()
+
+
+def test_settings_bulk_add_box_and_buttons(app, fake_screen):
+    """Toplu ekle kutusu diyalogda; Kaydet/İptal toplu eklemeden sonra da görünür."""
+    from muslim_studio.services.keys import MIN_KEY_LENGTH
+
+    fake_screen["area"] = QRect(0, 0, 1366, 768)
+    dialog = settings_dialog()
+    dialog.show()
+    app.processEvents()
+
+    box = dialog.bulk_edit
+    assert box.isVisible(), "toplu ekle kutusu görünür olmalı"
+    assert isinstance(box, QPlainTextEdit)
+    # Yapıştırma hedefi: kutu düzenlenebilir ve çok satırlı.
+    assert not box.isReadOnly()
+    keys = ["AIza" + ch * 35 for ch in "ABC"]
+    box.setPlainText("\n".join(keys + [keys[0], "kisa"]))
+    dialog._add_bulk_keys()
+    app.processEvents()
+
+    assert dialog.keys_status.text().startswith("2 eklendi, 1 tekrar, 1 geçersiz")
+    # TAM anahtar arayüzde görünmez (yalnızca maskeli).
+    shown = " ".join(dialog.keys_list.item(i).text()
+                     for i in range(dialog.keys_list.count()))
+    for key in keys:
+        assert key not in shown
+    assert MIN_KEY_LENGTH >= 20
+
+    # Kaydet/İptal hâlâ pencere içinde görünür.
+    for button in (dialog.btn_save, dialog.btn_cancel):
+        rect = QRect(button.mapTo(dialog, button.rect().topLeft()), button.size())
+        assert button.isVisible()
+        assert dialog.rect().contains(rect)
+
+    # Kaydet yolu: toplu eklenen anahtarlar ayarlara yazılır (tam metin yerel).
+    from muslim_studio.services.keys import save_keys
+
+    save_keys(dialog.settings, dialog._gemini_keys)
+    stored = dialog.settings.get("gemini_api_keys") or []
+    assert len([item for item in stored if item.get("key") in keys]) == 3
+    dialog.close()
