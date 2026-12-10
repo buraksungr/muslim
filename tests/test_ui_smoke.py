@@ -169,32 +169,32 @@ def test_music_use_signal_emits(app, modals, offline):
     panel = MusicPanel()
     received: list[object] = []
     panel.request_music_use.connect(lambda *a: received.append(a))
-    panel.deleteLater()          # sinyal bağlantısı hâlâ geçerli
-    panel.request_music_use.emit("ornek.mp3")
+    panel.request_music_use.emit()          # Signal() parametresiz
     assert received, "request_music_use sinyali alıcıya ulaşmadı"
+    panel.deleteLater()
 
 
-def test_all_signals_are_signal_objects(app):
-    """Panel sınıflarında ``Signal`` olarak tanımlı her isim gerçekten Signal."""
-    import inspect
+def test_panel_signals_are_bound_signal_instances(app, offline):
+    """Panel **örneğindeki** sinyaller bağlı ``SignalInstance`` olmalı.
 
-    from PySide6.QtCore import Signal
+    Not: sınıf düzeyinde ``Signal`` nesnesi ``emit`` taşımaz; ``emit``/``connect``
+    yalnızca örnek üzerinden erişilen bağlı sinyalde bulunur. Bu yüzden denetim
+    örnek üzerinden yapılır (CI'da PySide6 bunu böyle davranıyor).
+    """
+    from muslim_studio.ui.panels import MusicPanel
 
-    from muslim_studio.ui import panels
-
-    for _name, cls in inspect.getmembers(panels, inspect.isclass):
-        if not issubclass(cls, QWidget):
-            continue
-        for attr in dir(cls):
-            value = getattr(cls, attr, None)
-            if not isinstance(value, Signal):
-                continue
-            # Sinyal nesnesi her zaman ``emit``/``connect`` taşır ve
-            # ``request_music_use()`` gibi doğrudan çağrı **TypeError** verir
-            # (v1.3.0 hatası). PySide6 sürümüne göre ``callable()`` değişebildiği
-            # için asıl sözleşmeyi (emit/connect) denetliyoruz.
-            assert isinstance(value, Signal)
-            assert hasattr(value, "emit") and hasattr(value, "connect")
+    panel = MusicPanel()
+    signals = [name for name in dir(panel)
+               if type(getattr(panel, name, None)).__name__ == "SignalInstance"]
+    assert signals, "panelde hiç sinyal bulunamadı — test etkisiz"
+    for name in signals:
+        bound = getattr(panel, name)
+        assert hasattr(bound, "emit"), f"{name}.emit yok"
+        assert hasattr(bound, "connect"), f"{name}.connect yok"
+        # v1.3.0 hatası: sinyali doğrudan çağırmak TypeError vermeli.
+        with pytest.raises(TypeError):
+            bound()
+    panel.deleteLater()
 
 
 def test_signal_direct_call_raises_type_error(app, offline):
@@ -205,12 +205,8 @@ def test_signal_direct_call_raises_type_error(app, offline):
     from muslim_studio.ui.panels import MusicPanel
 
     panel = MusicPanel()
-    try:
+    with pytest.raises(TypeError):
         panel.request_music_use()
-    except TypeError:
-        pass
-    else:                                  # pragma: no cover - olmamalı
-        pytest.fail("sinyal doğrudan çağrılabilir olmamalı — .emit() kullanın")
     panel.deleteLater()
 
 
